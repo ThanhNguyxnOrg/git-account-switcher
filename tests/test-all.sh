@@ -45,6 +45,8 @@ test_version() {
     [[ -n "$expected" ]] || return 1
     out1=$("$SWITCHER" version 2>&1)
     out2=$("$SWITCHER" -v 2>&1)
+    out1=${out1%$'\r'}
+    out2=${out2%$'\r'}
     [[ "${out1%$'\033[0m'}" == *" v$expected" && "${out2%$'\033[0m'}" == *" v$expected" ]]
 }
 
