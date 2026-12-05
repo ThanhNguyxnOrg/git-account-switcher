@@ -40,10 +40,14 @@ test_help() {
 }
 
 test_version() {
-    local out1 out2
+    local expected out1 out2
+    expected=$(sed -n 's/^SCRIPT_VERSION="\([^"]*\)"$/\1/p' "$SWITCHER")
+    [[ -n "$expected" ]] || return 1
     out1=$("$SWITCHER" version 2>&1)
     out2=$("$SWITCHER" -v 2>&1)
-    [[ "$out1" == *"v1.0.0"* && "$out2" == *"v1.0.0"* ]]
+    out1=${out1%$'\r'}
+    out2=${out2%$'\r'}
+    [[ "${out1%$'\033[0m'}" == *" v$expected" && "${out2%$'\033[0m'}" == *" v$expected" ]]
 }
 
 test_update() {
