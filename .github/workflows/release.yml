@@ -30,12 +30,7 @@ jobs:
           token: ${{ steps.app-token.outputs.token }}
 
       - name: Verify tag matches script version
-        run: |
-          tag="${GITHUB_REF_NAME#v}"
-          bash_ver="$(sed -n 's/^SCRIPT_VERSION="\(.*\)"/\1/p' bin/git-account-switcher | head -n1)"
-          ps_ver="$(sed -n 's/^\$SCRIPT_VERSION = "\(.*\)"/\1/p' bin/git-account-switcher.ps1 | head -n1)"
-          test -n "$tag" && test "$tag" = "$bash_ver" && test "$tag" = "$ps_ver"
-          echo "Releasing v$tag"
+        run: bash scripts/verify-release-version.sh "$GITHUB_REF_NAME" bin
 
       - name: Stage release assets and packages
         run: |
@@ -124,3 +119,43 @@ jobs:
       artifact_pattern: release-assets-gswitch
     secrets:
       BOT_PRIVATE_KEY: ${{ secrets.BOT_PRIVATE_KEY }}
+
+  verify-published:
+    name: Verify published package versions
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Verify versions in the published archives
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          package="gswitch-$tag"
+          assets="$(mktemp -d)"
+          trap 'rm -rf "$assets"' EXIT
+          for attempt in {1..6}; do
+            if gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$assets" --clobber \
+              --pattern "$package.tar.gz" --pattern "$package.zip" &&
+              [[ -s "$assets/$package.tar.gz" && -s "$assets/$package.zip" ]]; then
+              break
+            fi
+            if (( attempt == 6 )); then
+              echo "::error::Could not download both published package archives for tag $tag"
+              exit 1
+            fi
+            sleep 10
+          done
+          mkdir "$assets/tar" "$assets/zip"
+          for script in git-account-switcher git-account-switcher.ps1; do
+            tar -xOzf "$assets/$package.tar.gz" "$package/bin/$script" > "$assets/tar/$script"
+            unzip -p "$assets/$package.zip" "$package/bin/$script" > "$assets/zip/$script"
+          done
+          for format in tar zip; do
+            echo "Checking published $format package for tag $tag"
+            bash scripts/verify-release-version.sh "$tag" "$assets/$format"
+          done

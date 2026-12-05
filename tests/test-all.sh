@@ -335,6 +335,32 @@ test_installer_git_defaults() (
        "$(git config --global alias.switch-acc)" == 'log -1' ]]
 )
 
+test_release_version_check() (
+    local checker="$SCRIPT_DIR/../scripts/verify-release-version.sh"
+    local bin_dir="$SANDBOX_DIR/release-bin" out
+    mkdir -p "$bin_dir"
+    printf 'SCRIPT_VERSION="1.2.3"\n' > "$bin_dir/git-account-switcher"
+    printf '$SCRIPT_VERSION = "1.2.3"\r\n' > "$bin_dir/git-account-switcher.ps1"
+    bash "$checker" v1.2.3 "$bin_dir" || return 1
+
+    printf 'SCRIPT_VERSION="1.2.30"\n' > "$bin_dir/git-account-switcher"
+    if out=$(bash "$checker" v1.2.3 "$bin_dir"); then return 1; fi
+    [[ "$out" == '::error::'*tag=v1.2.3*'Bash SCRIPT_VERSION=1.2.30'*'PowerShell SCRIPT_VERSION=1.2.3' ]] || return 1
+
+    printf 'SCRIPT_VERSION="1.2.3"\n' > "$bin_dir/git-account-switcher"
+    printf '$SCRIPT_VERSION = "1.2.30"\n' > "$bin_dir/git-account-switcher.ps1"
+    if out=$(bash "$checker" v1.2.3 "$bin_dir"); then return 1; fi
+    [[ "$out" == '::error::'*'PowerShell SCRIPT_VERSION=1.2.30' ]] || return 1
+
+    printf '$SCRIPT_VERSION = "1.2.3" + ".0"\n' > "$bin_dir/git-account-switcher.ps1"
+    if out=$(bash "$checker" v1.2.3 "$bin_dir"); then return 1; fi
+    [[ "$out" == '::error::'*"PowerShell SCRIPT_VERSION=''" ]] || return 1
+
+    printf '$SCRIPT_VERSION = "1.2.3"\n$SCRIPT_VERSION = ""\n' > "$bin_dir/git-account-switcher.ps1"
+    if out=$(bash "$checker" v1.2.3 "$bin_dir"); then return 1; fi
+    [[ "$out" == '::error::'* ]]
+)
+
 test_uninstall_cleanup() (
     set -e
     local uh="$SANDBOX_DIR/uninstall-home"
@@ -353,6 +379,7 @@ test_uninstall_cleanup() (
 assert_test "Bash Script Syntax Validation" test_syntax
 assert_test "Help flag execution ('help')" test_help
 assert_test "Version command execution ('version' & '-v')" test_version
+assert_test "Release version check rejects mismatches" test_release_version_check
 assert_test "Update command execution ('update')" test_update
 assert_test "Shell completion script generator ('completion bash')" test_completion
 assert_test "README Bash installer verifies before running" test_readme_verified_installer
