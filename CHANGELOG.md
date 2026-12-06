@@ -34,3 +34,10 @@
 - docs: verify pinned installers before running them ([104e04b](https://github.com/ThanhNguyxnOrg/git-account-switcher/commit/104e04b7d057f15991fb7dbde2f3ab1dff236169))
 - test: read expected version from the CLI sources (#8) ([d0db1ab](https://github.com/ThanhNguyxnOrg/git-account-switcher/commit/d0db1abb09519439acc9a9715dbb901b77ddef52))
 
+## [1.0.2] - 2026-12-05
+
+### Other changes
+
+- chore: gswitch v1.0.1 ([af413c3](https://github.com/ThanhNguyxnOrg/git-account-switcher/commit/af413c37dd7deb306984c97fcca7adef0a9b7f57))
+- chore: gswitch v1.0.1 ([da475c9](https://github.com/ThanhNguyxnOrg/git-account-switcher/commit/da475c9480ff6f1aec1ee3a836aeb134897ca3c0))
+
