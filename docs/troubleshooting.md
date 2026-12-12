@@ -87,8 +87,8 @@ origin  git@github.com:org/repo.git (push)
 ```
 Git credential helpers and GitHub CLI OAuth tokens **only apply to HTTPS remotes**. When using SSH, Git uses your local SSH keys (`~/.ssh/id_rsa` or `~/.ssh/id_ed25519`), completely bypassing `gswitch` and GitHub CLI authentication!
 
-### The Fix: Switch Remote to HTTPS
-Convert your repository remote to HTTPS so `gswitch`'s dynamic token bridge manages authentication:
+### Option 1 (Recommended): Switch Remote to HTTPS
+Convert your repository remote to HTTPS so `gswitch`'s dynamic token bridge manages authentication with zero SSH setup:
 
 ```bash
 # 1. Switch remote URL to HTTPS:
@@ -100,6 +100,20 @@ gswitch doctor
 # 3. Push seamlessly:
 git push
 ```
+
+### Option 2: Keep SSH Remote with Per-Account `ssh_key`
+If an organization or repository requires SSH remotes (`git@github.com:...`), add `"ssh_key"` to that profile in `accounts.json` (`gswitch edit`):
+
+```json
+{
+  "key": "work",
+  "username": "mona-corp",
+  "ssh_key": "~/.ssh/id_ed25519_work",
+  "signingkey": "~/.ssh/id_ed25519_work.pub"
+}
+```
+
+When you run `gswitch work`, `gswitch -l work`, or `gswitch bind ~/work work`, `gswitch` automatically sets `core.sshCommand = "ssh -i '<path>' -o IdentitiesOnly=yes"` for that scope — without modifying your `~/.ssh/config`. Switching back to an account without `ssh_key` cleanly unsets `core.sshCommand`.
 
 ---
 

@@ -19,6 +19,7 @@
     "name": "Mona Octocat",
     "email": "mona@enterprise.com",
     "signingkey": "3AA5C34371567BD2",
+    "ssh_key": "~/.ssh/id_ed25519_work",
     "description": "Enterprise company projects"
   },
   {

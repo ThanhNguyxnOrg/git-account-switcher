@@ -36,7 +36,8 @@ gswitch edit
     "username": "octocat",
     "name": "Mona Lisa",
     "email": "583231+octocat@users.noreply.github.com",
-    "signingkey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI...",
+    "signingkey": "~/.ssh/id_ed25519_personal.pub",
+    "ssh_key": "~/.ssh/id_ed25519_personal",
     "description": "Personal open source & side projects"
   }
 ]
@@ -53,7 +54,8 @@ gswitch edit
 | `username` | String | Exact GitHub handle used for authentication (`gh auth switch -u <username>`). |
 | `name` | String | Git author name stamped on commits (`git config user.name "<name>"`). |
 | `email` | String | Git author email stamped on commits (`git config user.email "<email>"`). |
-| `signingkey` | String | *(Optional)* GPG Key ID or SSH Public Key used to sign commits (`commit.gpgsign = true`). |
+| `signingkey` | String | *(Optional)* GPG Key ID or SSH Public Key (`ssh-*`, `sk-ssh-*`, `ecdsa-sha2-*`, `sk-ecdsa-*`, `key::*`, or `*.pub` path) used to sign commits (`commit.gpgsign = true`; sets `gpg.format = ssh` for SSH keys and unsets it for GPG keys). |
+| `ssh_key` | String | *(Optional)* Path to an SSH private key file (e.g. `~/.ssh/id_ed25519_work`). When set, `gswitch` configures `core.sshCommand = "ssh -i '<path>' -o IdentitiesOnly=yes"` for SSH remotes (`git@github.com:...`) without touching `~/.ssh/config`. Omit for the default zero-SSH HTTPS workflow. |
 | `description` | String | Optional note explaining the role of this account profile. |
 
 ---

@@ -554,8 +554,103 @@ try {
                 $profBytes = [System.IO.File]::ReadAllBytes($env:GIT_ACCOUNT_SWITCHER_PROFILE)
                 if ($profBytes[0] -eq 0xEF) { throw "PowerShell profile starts with a UTF-8 BOM." }
             }
+            $compText = Get-Content -Path $compFile -Raw -Encoding UTF8
+            if ($compText -match 'open\(''\$cfg''\)') { throw "completion.bash still interpolates cfg directly into Python code." }
+            if ($compText -notmatch "GSWITCH_COMPLETION_CFG=") { throw "completion.bash missing GSWITCH_COMPLETION_CFG env pass-through." }
         } finally {
             $env:GIT_ACCOUNT_SWITCHER_CONFIG = $oldConfig
+        }
+    }
+
+    Assert-Test "SSH signing (.pub, sk-ssh-*) & SSH->GPG format reset" {
+        $oldConfig = $env:GIT_ACCOUNT_SWITCHER_CONFIG
+        $oldGlobal = $env:GIT_CONFIG_GLOBAL
+        $sHome = Join-Path $sandboxDir "sign-ps"
+        New-Item -ItemType Directory -Path "$sHome\.ssh" -Force | Out-Null
+        New-Item -ItemType File -Path "$sHome\.ssh\id_work.pub" -Force | Out-Null
+        $env:GIT_CONFIG_GLOBAL = Join-Path $sHome ".gitconfig"
+        $env:GIT_ACCOUNT_SWITCHER_CONFIG = Join-Path $sHome "accounts.json"
+        $json = @'
+[
+  { "index": 1, "key": "pubwork", "aliases": ["1", "pubwork"], "label": "PubWork", "username": "octocat", "name": "Octo Work", "email": "octo@work.test", "signingkey": "~/.ssh/id_work.pub" },
+  { "index": 2, "key": "fido", "aliases": ["2", "fido"], "label": "Fido", "username": "octocat", "name": "Octo Fido", "email": "octo@fido.test", "signingkey": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29t" },
+  { "index": 3, "key": "gpgacc", "aliases": ["3", "gpgacc"], "label": "GPGAcc", "username": "octocat", "name": "Octo GPG", "email": "octo@gpg.test", "signingkey": "3AA5C34371567BD2" }
+]
+'@
+        [System.IO.File]::WriteAllText($env:GIT_ACCOUNT_SWITCHER_CONFIG, $json, (New-Object System.Text.UTF8Encoding($false)))
+        try {
+            $null = Invoke-Gswitch pubwork
+            if ((git config --global gpg.format) -ne "ssh") { throw "Expected gpg.format=ssh for .pub signingkey" }
+            $null = Invoke-Gswitch fido
+            if ((git config --global gpg.format) -ne "ssh") { throw "Expected gpg.format=ssh for sk-ssh-* signingkey" }
+            if ((git config --global user.signingkey) -ne "key::sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29t") { throw "Expected key:: prefix for bare sk-ssh-* signingkey" }
+            $null = Invoke-Gswitch gpgacc
+            if ((git config --global user.signingkey) -ne "3AA5C34371567BD2") { throw "Expected GPG signingkey" }
+            $fmt = git config --global gpg.format 2>$null
+            if ($fmt) { throw "Expected gpg.format to be unset when switching from SSH to GPG, got: $fmt" }
+
+            # With SSH signing active globally, local switch and folder bind to GPG must override gpg.format to openpgp
+            $null = Invoke-Gswitch pubwork
+            if ((git config --global gpg.format) -ne "ssh") { throw "Expected global gpg.format=ssh" }
+            $lrepo = Join-Path $sandboxDir "sign-local-ps"
+            $bdir = Join-Path $sandboxDir "sign-bound-ps"
+            $bsub = Join-Path $bdir "sub"
+            New-Item -ItemType Directory -Path $lrepo, $bsub -Force | Out-Null
+            Push-Location $lrepo
+            try {
+                git init -q
+                $null = Invoke-Gswitch -l gpgacc
+                if ((git config gpg.format) -ne "openpgp") { throw "Expected local gpg.format=openpgp to override global ssh" }
+            } finally {
+                Pop-Location
+            }
+            $null = Invoke-Gswitch bind $bdir gpgacc
+            Push-Location $bsub
+            try {
+                git init -q
+                if ((git config gpg.format) -ne "openpgp") { throw "Expected bound gpg.format=openpgp to override global ssh" }
+            } finally {
+                Pop-Location
+            }
+        } finally {
+            $env:GIT_ACCOUNT_SWITCHER_CONFIG = $oldConfig
+            $env:GIT_CONFIG_GLOBAL = $oldGlobal
+        }
+    }
+
+    Assert-Test "Optional ssh_key core.sshCommand & injection rejection" {
+        $oldConfig = $env:GIT_ACCOUNT_SWITCHER_CONFIG
+        $oldGlobal = $env:GIT_CONFIG_GLOBAL
+        $oldHome = $env:GIT_ACCOUNT_SWITCHER_HOME
+        $sHome = Join-Path $sandboxDir "sshkey-ps"
+        New-Item -ItemType Directory -Path "$sHome\.ssh" -Force | Out-Null
+        New-Item -ItemType File -Path "$sHome\.ssh\id_ed25519_work" -Force | Out-Null
+        $env:GIT_ACCOUNT_SWITCHER_HOME = $sHome
+        $env:GIT_CONFIG_GLOBAL = Join-Path $sHome ".gitconfig"
+        $env:GIT_ACCOUNT_SWITCHER_CONFIG = Join-Path $sHome "accounts.json"
+        $json = @'
+[
+  { "index": 1, "key": "sshwork", "aliases": ["1", "sshwork"], "label": "SSHWork", "username": "octocat", "name": "SSH Work", "email": "ssh@work.test", "ssh_key": "~/.ssh/id_ed25519_work" },
+  { "index": 2, "key": "plain", "aliases": ["2", "plain"], "label": "Plain", "username": "octocat", "name": "Plain", "email": "plain@work.test" },
+  { "index": 3, "key": "evil", "aliases": ["3", "evil"], "label": "Evil", "username": "octocat", "name": "Evil", "email": "evil@work.test", "ssh_key": "~/.ssh/id_ed25519; calc.exe" }
+]
+'@
+        [System.IO.File]::WriteAllText($env:GIT_ACCOUNT_SWITCHER_CONFIG, $json, (New-Object System.Text.UTF8Encoding($false)))
+        try {
+            $null = Invoke-Gswitch sshwork
+            $cmd = git config --global core.sshCommand
+            if ($cmd -notmatch "^ssh -i '.*id_ed25519_work' -o IdentitiesOnly=yes$") { throw "Unexpected core.sshCommand: $cmd" }
+            $null = Invoke-Gswitch plain
+            $cleared = git config --global core.sshCommand 2>$null
+            if ($cleared) { throw "Expected core.sshCommand to be unset for plain account" }
+            & $SwitcherPs1 evil *> $null
+            if ($LASTEXITCODE -eq 0) { throw "Expected unsafe ssh_key to be rejected" }
+            $evilCmd = git config --global core.sshCommand 2>$null
+            if ($evilCmd) { throw "Unsafe ssh_key should not write core.sshCommand" }
+        } finally {
+            $env:GIT_ACCOUNT_SWITCHER_HOME = $oldHome
+            $env:GIT_ACCOUNT_SWITCHER_CONFIG = $oldConfig
+            $env:GIT_CONFIG_GLOBAL = $oldGlobal
         }
     }
 

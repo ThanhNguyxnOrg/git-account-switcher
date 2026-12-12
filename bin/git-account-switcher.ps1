@@ -119,6 +119,50 @@ function Test-SafeField([string]$Value) {
     return ($Value -notmatch '[\r\n]')
 }
 
+function Test-IsSshSigningKey([string]$Key) {
+    if (-not $Key) { return $false }
+    return ($Key -match '^(ssh-|sk-ssh-|ecdsa-sha2-|sk-ecdsa-|key::)' -or $Key.EndsWith('.pub'))
+}
+
+function Format-SigningKey([string]$Key) {
+    if (-not $Key) { return $null }
+    if ($Key -match '^(sk-ssh-|sk-ecdsa-|ecdsa-sha2-)' -and -not $Key.EndsWith('.pub')) {
+        return "key::$Key"
+    }
+    return $Key
+}
+
+function Test-SafeSshKeyPath([string]$Path) {
+    if (-not $Path) { return $true }
+    if ($Path -match '[\r\n]' -or $Path.StartsWith('-')) { return $false }
+    if ($Path -match '[;|&$`''"<>(){}]') { return $false }
+    return $true
+}
+
+function Expand-SshKeyPath([string]$Path) {
+    if (-not $Path) { return "" }
+    $base = $HomeDir.TrimEnd('/', '\')
+    if ($Path.StartsWith('~/') -or $Path.StartsWith('~\')) {
+        return "$base/$($Path.Substring(2))"
+    }
+    if ($Path -eq '~') {
+        return $base
+    }
+    return $Path
+}
+
+function Build-SshCommand([string]$RawPath) {
+    $expanded = (Expand-SshKeyPath $RawPath).Replace('\', '/')
+    return "ssh -i $(Quote-ShSingle $expanded) -o IdentitiesOnly=yes"
+}
+
+function Get-SshKeyFromCommand([string]$Cmd) {
+    if (-not $Cmd) { return $null }
+    if ($Cmd -match "-i\s+'([^']+)'") { return $matches[1] }
+    if ($Cmd -match '-i\s+([^\s]+)') { return $matches[1] }
+    return $null
+}
+
 function Get-Accounts {
     $list = New-Object System.Collections.ArrayList
     if (Test-Path $ConfigFile) {
@@ -128,7 +172,10 @@ function Get-Accounts {
                 $json = $raw | ConvertFrom-Json
                 $idx = 1
                 foreach ($item in $json) {
-                    $sKey = if ($item.signingkey) { [string]$item.signingkey } elseif ($item.signingKey) { [string]$item.signingKey } else { $null }
+                    $sKey = if ($item.signingkey) { ([string]$item.signingkey).Trim() } elseif ($item.signingKey) { ([string]$item.signingKey).Trim() } else { $null }
+                    if (-not $sKey) { $sKey = $null }
+                    $sshKey = if ($item.ssh_key) { ([string]$item.ssh_key).Trim() } elseif ($item.sshKey) { ([string]$item.sshKey).Trim() } else { $null }
+                    if (-not $sshKey) { $sshKey = $null }
                     $null = $list.Add([PSCustomObject]@{
                         Index       = $idx
                         Key         = [string]$item.key
@@ -139,6 +186,7 @@ function Get-Accounts {
                         Email       = [string]$item.email
                         Description = [string]$item.description
                         SigningKey  = $sKey
+                        SshKey      = $sshKey
                     })
                     $idx++
                 }
@@ -187,6 +235,10 @@ function Save-Accounts($accountsList) {
         $sKey = if ($a.SigningKey) { $a.SigningKey } elseif ($a.signingkey) { $a.signingkey } else { $null }
         if ($sKey) {
             $itemObj["signingkey"] = [string]$sKey
+        }
+        $sshKey = if ($a.SshKey) { $a.SshKey } elseif ($a.ssh_key) { $a.ssh_key } elseif ($a.sshKey) { $a.sshKey } else { $null }
+        if ($sshKey) {
+            $itemObj["ssh_key"] = [string]$sshKey
         }
         $export += [PSCustomObject]$itemObj
         $idx++
@@ -245,9 +297,13 @@ function Show-Status {
     $effectiveName  = git config user.name 2>$null
     $effectiveEmail = git config user.email 2>$null
     $effectiveSign  = git config user.signingkey 2>$null
+    $effectiveSshCmd = git config core.sshCommand 2>$null
 
     if ($effectiveSign) {
         Write-Host " Git Signing Key   : " -NoNewline; Write-Host "$effectiveSign" -ForegroundColor Green
+    }
+    if ($effectiveSshCmd) {
+        Write-Host " Git SSH Command   : " -NoNewline; Write-Host "$effectiveSshCmd" -ForegroundColor Green
     }
 
     # Check if current directory matches any configured folder binding
@@ -302,10 +358,14 @@ function Show-Status {
             Write-Host " ------------------------------------------------------------" -ForegroundColor DarkGray
             Write-Host " Remote Origin     : " -NoNewline; Write-Host "$remoteUrl" -ForegroundColor Gray
             if ($remoteUrl -match '^git@github\.com:' -or $remoteUrl -match '^ssh://') {
-                Write-Host " [WARNING] Remote uses SSH ($remoteUrl)." -ForegroundColor Yellow
-                Write-Host "           Git credential helper applies to HTTPS URLs." -ForegroundColor DarkYellow
-                Write-Host "           To isolate push tokens with gswitch, switch remote to HTTPS:" -ForegroundColor DarkYellow
-                Write-Host "           git remote set-url origin https://github.com/<org>/<repo>.git" -ForegroundColor DarkYellow
+                if ($effectiveSshCmd) {
+                    Write-Host " [OK] Remote uses SSH with configured core.sshCommand." -ForegroundColor Green
+                } else {
+                    Write-Host " [WARNING] Remote uses SSH ($remoteUrl)." -ForegroundColor Yellow
+                    Write-Host "           Git credential helper applies to HTTPS URLs." -ForegroundColor DarkYellow
+                    Write-Host "           Switch remote to HTTPS, or set ""ssh_key"" for this profile in accounts.json:" -ForegroundColor DarkYellow
+                    Write-Host "           git remote set-url origin https://github.com/<org>/<repo>.git" -ForegroundColor DarkYellow
+                }
             }
         }
     }
@@ -352,6 +412,19 @@ function Show-List {
 }
 
 function Switch-Account($acc, [bool]$isLocalSwitch, [bool]$clearLocalSwitch) {
+    if (-not (Test-SafeUser $acc.Username)) {
+        Write-Host "[ERROR] Account username contains unsafe characters; refusing to switch." -ForegroundColor Red
+        return $false
+    }
+    if (-not (Test-SafeField $acc.Name) -or -not (Test-SafeField $acc.Email) -or ($acc.SigningKey -and -not (Test-SafeField $acc.SigningKey))) {
+        Write-Host "[ERROR] Account profile fields cannot contain newlines." -ForegroundColor Red
+        return $false
+    }
+    if ($acc.SshKey -and -not (Test-SafeSshKeyPath $acc.SshKey)) {
+        Write-Host "[ERROR] Account ssh_key contains unsafe characters; refusing to configure core.sshCommand." -ForegroundColor Red
+        return $false
+    }
+
     $isRepo = (git rev-parse --is-inside-work-tree 2>$null) -eq "true"
     if ($isLocalSwitch -and -not $isRepo) {
         Write-Host "[ERROR] Cannot apply --local: current directory is not a Git repository." -ForegroundColor Red
@@ -369,6 +442,8 @@ function Switch-Account($acc, [bool]$isLocalSwitch, [bool]$clearLocalSwitch) {
     }
 
     $helperCommand = Get-CredHelperCommand $acc.Username
+    $sshCmd = if ($acc.SshKey) { Build-SshCommand $acc.SshKey } else { $null }
+    $resolvedSignKey = Format-SigningKey $acc.SigningKey
 
     # 2. Switch Git Identity & Credential Helper
     if ($isLocalSwitch) {
@@ -383,17 +458,26 @@ function Switch-Account($acc, [bool]$isLocalSwitch, [bool]$clearLocalSwitch) {
         Add-GitEmptyConfigValue @("--local") "credential.https://gist.github.com.helper" | Out-Null
         git config --local --add credential.https://gist.github.com.helper $helperCommand
 
-        if ($acc.SigningKey) {
-            git config --local user.signingkey "$($acc.SigningKey)"
+        if ($resolvedSignKey) {
+            git config --local user.signingkey "$resolvedSignKey"
             git config --local commit.gpgsign true
-            if ($acc.SigningKey -match '^(ssh-|key::)') {
+            if (Test-IsSshSigningKey $resolvedSignKey) {
                 git config --local gpg.format ssh
+            } else {
+                git config --local gpg.format openpgp
             }
-            Write-Host "[OK] Git signingkey (LOCAL) : $($acc.SigningKey)" -ForegroundColor Green
+            Write-Host "[OK] Git signingkey (LOCAL) : $resolvedSignKey" -ForegroundColor Green
         } else {
             git config --local --unset-all user.signingkey 2>$null
             git config --local --unset-all commit.gpgsign 2>$null
             git config --local --unset-all gpg.format 2>$null
+        }
+
+        if ($sshCmd) {
+            git config --local core.sshCommand $sshCmd
+            Write-Host "[OK] Git SSH key (LOCAL)    : $($acc.SshKey)" -ForegroundColor Green
+        } else {
+            git config --local --unset-all core.sshCommand 2>$null
         }
 
         Write-Host "[OK] GitHub CLI switched to : $($acc.Username)" -ForegroundColor Green
@@ -408,7 +492,8 @@ function Switch-Account($acc, [bool]$isLocalSwitch, [bool]$clearLocalSwitch) {
             $hasLocalEmail = git config --local user.email 2>$null
             $hasLocalCred = git config --local credential.https://github.com.username 2>$null
             $hasLocalSign = git config --local user.signingkey 2>$null
-            if ($hasLocalName -or $hasLocalEmail -or $hasLocalCred -or $hasLocalSign) {
+            $hasLocalSsh = git config --local core.sshCommand 2>$null
+            if ($hasLocalName -or $hasLocalEmail -or $hasLocalCred -or $hasLocalSign -or $hasLocalSsh) {
                 if ($clearLocalSwitch) {
                     git config --local --unset-all user.name 2>$null
                     git config --local --unset-all user.email 2>$null
@@ -419,6 +504,7 @@ function Switch-Account($acc, [bool]$isLocalSwitch, [bool]$clearLocalSwitch) {
                     git config --local --unset-all user.signingkey 2>$null
                     git config --local --unset-all commit.gpgsign 2>$null
                     git config --local --unset-all gpg.format 2>$null
+                    git config --local --unset-all core.sshCommand 2>$null
                     Write-Host "[INFO] Cleared repository-local overrides in current repository." -ForegroundColor Yellow
                 } else {
                     Write-Host "[INFO] Repository-local overrides are active and were left untouched." -ForegroundColor Yellow
@@ -430,17 +516,26 @@ function Switch-Account($acc, [bool]$isLocalSwitch, [bool]$clearLocalSwitch) {
 
         git config --global user.name "$($acc.Name)"
         git config --global user.email "$($acc.Email)"
-        if ($acc.SigningKey) {
-            git config --global user.signingkey "$($acc.SigningKey)"
+        if ($resolvedSignKey) {
+            git config --global user.signingkey "$resolvedSignKey"
             git config --global commit.gpgsign true
-            if ($acc.SigningKey -match '^(ssh-|key::)') {
+            if (Test-IsSshSigningKey $resolvedSignKey) {
                 git config --global gpg.format ssh
+            } else {
+                git config --global --unset-all gpg.format 2>$null
             }
-            Write-Host "[OK] Git signingkey (GLOBAL): $($acc.SigningKey)" -ForegroundColor Green
+            Write-Host "[OK] Git signingkey (GLOBAL): $resolvedSignKey" -ForegroundColor Green
         } else {
             git config --global --unset-all user.signingkey 2>$null
             git config --global --unset-all commit.gpgsign 2>$null
             git config --global --unset-all gpg.format 2>$null
+        }
+
+        if ($sshCmd) {
+            git config --global core.sshCommand $sshCmd
+            Write-Host "[OK] Git SSH key (GLOBAL)   : $($acc.SshKey)" -ForegroundColor Green
+        } else {
+            git config --global --unset-all core.sshCommand 2>$null
         }
 
         Write-Host "[OK] GitHub CLI switched to : $($acc.Username)" -ForegroundColor Green
@@ -895,6 +990,14 @@ function Bind-FolderToAccount([string]$folderPath, [string]$targetAccount) {
         Write-Host "[ERROR] Account username contains unsafe characters; refusing to generate a credential helper." -ForegroundColor Red
         return
     }
+    if ($match.SigningKey -and -not (Test-SafeField $match.SigningKey)) {
+        Write-Host "[ERROR] Account signingkey contains invalid newline characters." -ForegroundColor Red
+        return
+    }
+    if ($match.SshKey -and -not (Test-SafeSshKeyPath $match.SshKey)) {
+        Write-Host "[ERROR] Account ssh_key contains unsafe characters; refusing to configure core.sshCommand." -ForegroundColor Red
+        return
+    }
 
     # Normalize folder path for gitdir (must use forward slashes / and end with /)
     $gitdirPattern = $resolvedFolder.Replace('\', '/').TrimEnd('/') + '/'
@@ -913,11 +1016,17 @@ function Bind-FolderToAccount([string]$folderPath, [string]$targetAccount) {
     git config -f $profileConfigFile user.name $match.Name
     git config -f $profileConfigFile user.email $match.Email
     if ($match.SigningKey) {
-        git config -f $profileConfigFile user.signingkey $match.SigningKey
+        $resolvedSignKey = Format-SigningKey $match.SigningKey
+        git config -f $profileConfigFile user.signingkey $resolvedSignKey
         git config -f $profileConfigFile commit.gpgsign true
-        if ($match.SigningKey -match '^(ssh-|key::)') {
+        if (Test-IsSshSigningKey $resolvedSignKey) {
             git config -f $profileConfigFile gpg.format ssh
+        } else {
+            git config -f $profileConfigFile gpg.format openpgp
         }
+    }
+    if ($match.SshKey) {
+        git config -f $profileConfigFile core.sshCommand (Build-SshCommand $match.SshKey)
     }
     foreach ($hostName in @("https://github.com", "https://gist.github.com")) {
         git config -f $profileConfigFile --add "credential.$hostName.username" $match.Username
@@ -1300,14 +1409,14 @@ _gswitch_completions() {
     fi
 
     local subcommands="status who list ls doctor check bind unbind bindings sync setup add remove rm alias unalias edit config update upgrade version completion help -l --local -g --global -f --force -v -h"
-    local cfg="${GIT_ACCOUNT_SWITCHER_CONFIG:-$HOME/.config/git-account-switcher/accounts.json}"
+    local cfg="${GIT_ACCOUNT_SWITCHER_CONFIG:-${GIT_ACCOUNT_SWITCHER_HOME:-$HOME}/.config/git-account-switcher/accounts.json}"
     local acc_keys=""
 
     if [[ -f "$cfg" ]] && command -v python3 >/dev/null 2>&1; then
-        acc_keys=$(python3 -c "
-import json
+        acc_keys=$(GSWITCH_COMPLETION_CFG="$cfg" python3 -c "
+import json, os
 try:
-    with open('$cfg') as f:
+    with open(os.environ['GSWITCH_COMPLETION_CFG'], encoding='utf-8-sig') as f:
         data = json.load(f)
     keys = []
     for a in data:
@@ -1362,14 +1471,14 @@ _gswitch_completions() {
     prev="${COMP_WORDS[COMP_CWORD-1]}"
 
     local subcommands="status who list ls doctor check bind unbind bindings sync setup add remove rm alias unalias edit config update upgrade version completion help -l --local -g --global -f --force -v -h"
-    local cfg="${GIT_ACCOUNT_SWITCHER_CONFIG:-$HOME/.config/git-account-switcher/accounts.json}"
+    local cfg="${GIT_ACCOUNT_SWITCHER_CONFIG:-${GIT_ACCOUNT_SWITCHER_HOME:-$HOME}/.config/git-account-switcher/accounts.json}"
     local acc_keys=""
 
     if [[ -f "$cfg" ]] && command -v python3 >/dev/null 2>&1; then
-        acc_keys=$(python3 -c "
-import json
+        acc_keys=$(GSWITCH_COMPLETION_CFG="$cfg" python3 -c "
+import json, os
 try:
-    with open('$cfg') as f:
+    with open(os.environ['GSWITCH_COMPLETION_CFG'], encoding='utf-8-sig') as f:
         data = json.load(f)
     keys = []
     for a in data:
@@ -1659,6 +1768,19 @@ function Invoke-Doctor {
                 Write-Host "         Run 'gh auth login -h github.com' to authenticate this user." -ForegroundColor DarkYellow
                 $warnCount++
             }
+            if ($a.SshKey) {
+                if (-not (Test-SafeSshKeyPath $a.SshKey)) {
+                    Write-Host "  [WARN] Profile '$($a.Label)' ($($a.Username)): ssh_key contains unsafe characters" -ForegroundColor Yellow
+                    $warnCount++
+                } elseif (-not (Test-Path -LiteralPath (Expand-SshKeyPath $a.SshKey) -PathType Leaf)) {
+                    Write-Host "  [WARN] Profile '$($a.Label)' ($($a.Username)): ssh_key file not found: $($a.SshKey)" -ForegroundColor Yellow
+                    $warnCount++
+                }
+            }
+            if ($a.SigningKey -and $a.SigningKey.EndsWith('.pub') -and -not (Test-Path -LiteralPath (Expand-SshKeyPath $a.SigningKey) -PathType Leaf)) {
+                Write-Host "  [WARN] Profile '$($a.Label)' ($($a.Username)): signingkey file not found: $($a.SigningKey)" -ForegroundColor Yellow
+                $warnCount++
+            }
         }
     }
 
@@ -1711,6 +1833,7 @@ function Invoke-Doctor {
         $effName = git config user.name 2>$null
         $effEmail = git config user.email 2>$null
         $effSign = git config user.signingkey 2>$null
+        $effSshCmd = git config core.sshCommand 2>$null
         $remoteUrl = git config --get remote.origin.url 2>$null
 
         Write-Host "  [PASS] Inside Git repository: $((Get-Location).Path)" -ForegroundColor Green
@@ -1719,14 +1842,28 @@ function Invoke-Doctor {
         if ($effSign) {
             Write-Host "         Active Signing Key: $effSign" -ForegroundColor Gray
         }
+        if ($effSshCmd) {
+            Write-Host "         Active SSH Command: $effSshCmd" -ForegroundColor Gray
+        }
         
         if ($remoteUrl) {
             Write-Host "         Remote Origin URL : $remoteUrl" -ForegroundColor Gray
             if ($remoteUrl -match '^git@github\.com:' -or $remoteUrl -match '^ssh://') {
-                Write-Host "  [WARN] Repository uses SSH remote ($remoteUrl)." -ForegroundColor Yellow
-                Write-Host "         Git credential helper is bypassed for SSH transport." -ForegroundColor DarkYellow
-                Write-Host "         To enable HTTPS token switching: git remote set-url origin https://github.com/<org>/<repo>.git" -ForegroundColor DarkYellow
-                $warnCount++
+                if ($effSshCmd) {
+                    $extractedKey = Get-SshKeyFromCommand $effSshCmd
+                    if ($extractedKey -and -not (Test-Path -LiteralPath $extractedKey -PathType Leaf)) {
+                        Write-Host "  [WARN] Repository uses SSH remote, but configured SSH key file not found: $extractedKey" -ForegroundColor Yellow
+                        $warnCount++
+                    } else {
+                        Write-Host "  [PASS] Remote uses SSH transport with per-account core.sshCommand" -ForegroundColor Green
+                    }
+                } else {
+                    Write-Host "  [WARN] Repository uses SSH remote ($remoteUrl)." -ForegroundColor Yellow
+                    Write-Host "         Git credential helper is bypassed for SSH transport." -ForegroundColor DarkYellow
+                    Write-Host "         Switch remote to HTTPS, or set ""ssh_key"" for this profile in accounts.json:" -ForegroundColor DarkYellow
+                    Write-Host "         git remote set-url origin https://github.com/<org>/<repo>.git" -ForegroundColor DarkYellow
+                    $warnCount++
+                }
             } else {
                 Write-Host "  [PASS] Remote uses HTTPS transport (credential helper active)" -ForegroundColor Green
             }

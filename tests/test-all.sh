@@ -380,6 +380,188 @@ test_uninstall_cleanup() (
     [[ ! -f "$uh/.gitconfig-work" ]]
 )
 
+test_ssh_signing_and_gpg_reset() (
+    set -e
+    local shome="$SANDBOX_DIR/sign-home"
+    mkdir -p "$shome/.config/git-account-switcher" "$shome/.ssh"
+    touch "$shome/.ssh/id_work.pub"
+    export GIT_ACCOUNT_SWITCHER_HOME="$shome"
+    export GIT_ACCOUNT_SWITCHER_CONFIG="$shome/.config/git-account-switcher/accounts.json"
+    export GIT_CONFIG_GLOBAL="$shome/.gitconfig"
+    cat > "$GIT_ACCOUNT_SWITCHER_CONFIG" << 'EOF'
+[
+  {
+    "index": 1,
+    "key": "pubwork",
+    "aliases": ["1", "pubwork"],
+    "label": "PubWork",
+    "username": "octocat",
+    "name": "Octo Work",
+    "email": "octo@work.test",
+    "signingkey": "~/.ssh/id_work.pub"
+  },
+  {
+    "index": 2,
+    "key": "fido",
+    "aliases": ["2", "fido"],
+    "label": "Fido",
+    "username": "octocat",
+    "name": "Octo Fido",
+    "email": "octo@fido.test",
+    "signingkey": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29t"
+  },
+  {
+    "index": 3,
+    "key": "gpgacc",
+    "aliases": ["3", "gpgacc"],
+    "label": "GPGAcc",
+    "username": "octocat",
+    "name": "Octo GPG",
+    "email": "octo@gpg.test",
+    "signingkey": "3AA5C34371567BD2"
+  }
+]
+EOF
+    "$SWITCHER" pubwork >/dev/null 2>&1 || return 1
+    [[ "$(git config --global gpg.format)" == "ssh" ]] || return 1
+    [[ "$(git config --global user.signingkey)" == "~/.ssh/id_work.pub" ]] || return 1
+
+    "$SWITCHER" fido >/dev/null 2>&1 || return 1
+    [[ "$(git config --global gpg.format)" == "ssh" ]] || return 1
+    [[ "$(git config --global user.signingkey)" == "key::sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29t" ]] || return 1
+
+    # Switching from SSH-signed account to GPG-signed account must unset gpg.format
+    "$SWITCHER" gpgacc >/dev/null 2>&1 || return 1
+    [[ "$(git config --global user.signingkey)" == "3AA5C34371567BD2" ]] || return 1
+    [[ "$(git config --global commit.gpgsign)" == "true" ]] || return 1
+    ! git config --global gpg.format >/dev/null 2>&1 || return 1
+
+    # With SSH signing active globally, local switch and folder bind to GPG must override gpg.format to openpgp
+    "$SWITCHER" pubwork >/dev/null 2>&1 || return 1
+    [[ "$(git config --global gpg.format)" == "ssh" ]] || return 1
+    local lrepo="$SANDBOX_DIR/sign-local-repo"
+    local bdir="$SANDBOX_DIR/sign-bound"
+    mkdir -p "$lrepo" "$bdir/sub" || return 1
+    git -C "$lrepo" init -q || return 1
+    (
+        cd "$lrepo" || exit 1
+        "$SWITCHER" -l gpgacc >/dev/null 2>&1 || exit 1
+        [[ "$(git config gpg.format)" == "openpgp" ]] || exit 1
+        [[ "$(git config user.signingkey)" == "3AA5C34371567BD2" ]] || exit 1
+    ) || return 1
+    "$SWITCHER" bind "$bdir" gpgacc >/dev/null 2>&1 || return 1
+    git -C "$bdir/sub" init -q || return 1
+    (
+        cd "$bdir/sub" || exit 1
+        [[ "$(git config gpg.format)" == "openpgp" ]] || exit 1
+        [[ "$(git config user.signingkey)" == "3AA5C34371567BD2" ]] || exit 1
+    ) || return 1
+)
+
+test_ssh_key_transport_and_doctor() (
+    local thome="$SANDBOX_DIR/ssh-home"
+    local repo="$SANDBOX_DIR/ssh-repo"
+    local bound="$SANDBOX_DIR/ssh-bound"
+    mkdir -p "$thome/.config/git-account-switcher" "$thome/.ssh" "$repo" "$bound/subrepo" || return 1
+    touch "$thome/.ssh/id_ed25519_work" || return 1
+    export GIT_ACCOUNT_SWITCHER_HOME="$thome"
+    export GIT_ACCOUNT_SWITCHER_CONFIG="$thome/.config/git-account-switcher/accounts.json"
+    export GIT_CONFIG_GLOBAL="$thome/.gitconfig"
+    cat > "$GIT_ACCOUNT_SWITCHER_CONFIG" << 'EOF'
+[
+  {
+    "index": 1,
+    "key": "sshwork",
+    "aliases": ["1", "sshwork"],
+    "label": "SSHWork",
+    "username": "octocat",
+    "name": "SSH Work",
+    "email": "ssh@work.test",
+    "ssh_key": "~/.ssh/id_ed25519_work"
+  },
+  {
+    "index": 2,
+    "key": "plain",
+    "aliases": ["2", "plain"],
+    "label": "Plain",
+    "username": "octocat",
+    "name": "Plain User",
+    "email": "plain@work.test"
+  }
+]
+EOF
+    # Global switch sets core.sshCommand with expanded path and IdentitiesOnly=yes
+    "$SWITCHER" sshwork >/dev/null 2>&1 || return 1
+    local gcmd
+    gcmd=$(git config --global core.sshCommand) || return 1
+    [[ "$gcmd" == "ssh -i "*id_ed25519_work*" -o IdentitiesOnly=yes" ]] || return 1
+
+    # Switching to account without ssh_key unsets global core.sshCommand
+    "$SWITCHER" plain >/dev/null 2>&1 || return 1
+    ! git config --global core.sshCommand >/dev/null 2>&1 || return 1
+
+    # Local switch + SSH remote passes doctor & status
+    git -C "$repo" init -q || return 1
+    git -C "$repo" remote add origin git@github.com:org/private-repo.git || return 1
+    (
+        cd "$repo" || exit 1
+        "$SWITCHER" -l sshwork >/dev/null 2>&1 || exit 1
+        local lcmd
+        lcmd=$(git config --local core.sshCommand) || exit 1
+        [[ "$lcmd" == "ssh -i "*id_ed25519_work*" -o IdentitiesOnly=yes" ]] || exit 1
+        local status_out doc_out
+        status_out=$("$SWITCHER" status) || exit 1
+        echo "$status_out" | grep -q "Remote uses SSH with configured core.sshCommand" || exit 1
+        doc_out=$("$SWITCHER" doctor) || exit 1
+        echo "$doc_out" | grep -q "Remote uses SSH transport with per-account core.sshCommand" || exit 1
+        # --clear-local removes local core.sshCommand
+        "$SWITCHER" --clear-local plain >/dev/null 2>&1 || exit 1
+        ! git config --local core.sshCommand >/dev/null 2>&1 || exit 1
+    ) || return 1
+
+    # Folder bind writes core.sshCommand into generated profile gitconfig
+    "$SWITCHER" bind "$bound" sshwork >/dev/null 2>&1 || return 1
+    (
+        cd "$bound/subrepo" || exit 1
+        git init -q || exit 1
+        local bcmd
+        bcmd=$(git config core.sshCommand) || exit 1
+        [[ "$bcmd" == "ssh -i "*id_ed25519_work*" -o IdentitiesOnly=yes" ]] || exit 1
+    ) || return 1
+)
+
+test_ssh_key_injection_rejected() (
+    local ihome="$SANDBOX_DIR/inj-home"
+    local bdir="$SANDBOX_DIR/inj-bound"
+    mkdir -p "$ihome/.config/git-account-switcher" "$bdir" || return 1
+    export GIT_ACCOUNT_SWITCHER_HOME="$ihome"
+    export GIT_ACCOUNT_SWITCHER_CONFIG="$ihome/.config/git-account-switcher/accounts.json"
+    export GIT_CONFIG_GLOBAL="$ihome/.gitconfig"
+    cat > "$GIT_ACCOUNT_SWITCHER_CONFIG" << 'EOF'
+[
+  {
+    "index": 1,
+    "key": "evil",
+    "aliases": ["1", "evil"],
+    "label": "Evil",
+    "username": "octocat",
+    "name": "Evil User",
+    "email": "evil@test.local",
+    "ssh_key": "~/.ssh/id_ed25519; touch /tmp/pwned"
+  }
+]
+EOF
+    if "$SWITCHER" evil >/dev/null 2>&1; then return 1; fi
+    ! git config --global core.sshCommand >/dev/null 2>&1 || return 1
+    if "$SWITCHER" bind "$bdir" evil >/dev/null 2>&1; then return 1; fi
+    [[ ! -f "$ihome/.gitconfig-evil" ]] || return 1
+)
+
+test_ps1_completion_no_cfg_interpolation() (
+    ! grep -q "with open('\$cfg')" "$SCRIPT_DIR/../bin/git-account-switcher.ps1" || return 1
+    grep -q "GSWITCH_COMPLETION_CFG=" "$SCRIPT_DIR/../bin/git-account-switcher.ps1" || return 1
+)
+
 assert_test "Bash Script Syntax Validation" test_syntax
 assert_test "Help flag execution ('help')" test_help
 assert_test "Version command execution ('version' & '-v')" test_version
@@ -407,6 +589,10 @@ assert_test "Remove account cleans folder bindings" test_remove_cleans_binding
 assert_test "BOM-prefixed config is readable" test_bom_config
 assert_test "Uninstall removes generated bindings/files" test_uninstall_cleanup
 assert_test "Install/update/uninstall preserve user Git settings" test_installer_git_defaults
+assert_test "SSH signing (.pub, sk-ssh-*) & SSH->GPG format reset" test_ssh_signing_and_gpg_reset
+assert_test "Optional ssh_key core.sshCommand (global/local/bind/doctor)" test_ssh_key_transport_and_doctor
+assert_test "Unsafe ssh_key command injection rejected" test_ssh_key_injection_rejected
+assert_test "PowerShell completion generators avoid cfg interpolation" test_ps1_completion_no_cfg_interpolation
 
 echo ""
 echo "============================================================"
