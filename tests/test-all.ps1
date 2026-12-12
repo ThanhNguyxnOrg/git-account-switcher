@@ -618,7 +618,7 @@ try {
             $null = Invoke-Gswitch plain
             $cleared = git config --global core.sshCommand 2>$null
             if ($cleared) { throw "Expected core.sshCommand to be unset for plain account" }
-            & $SwitcherPath evil *> $null
+            & $SwitcherPs1 evil *> $null
             if ($LASTEXITCODE -eq 0) { throw "Expected unsafe ssh_key to be rejected" }
             $evilCmd = git config --global core.sshCommand 2>$null
             if ($evilCmd) { throw "Unsafe ssh_key should not write core.sshCommand" }

@@ -90,7 +90,8 @@ validate_ssh_key_path() {
     if [[ "$p" == *$'\n'* || "$p" == *$'\r'* || "$p" == -* ]]; then
         return 1
     fi
-    if [[ "$p" =~ [\;\|\&\$\`\'\"\<\>\(\)\{\}] ]]; then
+    local unsafe_re='[;|&$`'"'"'"<>(){}]'
+    if [[ "$p" =~ $unsafe_re ]]; then
         return 1
     fi
     return 0
@@ -99,7 +100,7 @@ validate_ssh_key_path() {
 expand_ssh_key_path() {
     local p="$1"
     if [[ "$p" == "~/"* ]]; then
-        printf '%s/%s' "${GSWITCH_HOME%/}" "${p#\~/}"
+        printf '%s/%s' "${GSWITCH_HOME%/}" "${p:2}"
     elif [[ "$p" == "~" ]]; then
         printf '%s' "${GSWITCH_HOME%/}"
     else
@@ -118,9 +119,11 @@ build_ssh_command() {
 
 extract_ssh_key_from_cmd() {
     local cmd="$1"
-    if [[ "$cmd" =~ -i[[:space:]]+\'([^\']+)\' ]]; then
+    local re_quoted="-i[[:space:]]+'([^']+)'"
+    local re_plain='-i[[:space:]]+([^[:space:]]+)'
+    if [[ "$cmd" =~ $re_quoted ]]; then
         printf '%s' "${BASH_REMATCH[1]}"
-    elif [[ "$cmd" =~ -i[[:space:]]+([^[:space:]]+) ]]; then
+    elif [[ "$cmd" =~ $re_plain ]]; then
         printf '%s' "${BASH_REMATCH[1]}"
     fi
 }
