@@ -34,3 +34,21 @@
 - docs: verify pinned installers before running them ([104e04b](https://github.com/ThanhNguyxnOrg/git-account-switcher/commit/104e04b7d057f15991fb7dbde2f3ab1dff236169))
 - test: read expected version from the CLI sources (#8) ([d0db1ab](https://github.com/ThanhNguyxnOrg/git-account-switcher/commit/d0db1abb09519439acc9a9715dbb901b77ddef52))
 
+## [1.1.0] - 2026-12-12
+
+### Features
+
+- fix SSH/GPG signing, add optional per-account ssh_key, and harden security ([d3c3798](https://github.com/ThanhNguyxnOrg/git-account-switcher/commit/d3c3798eb00b91d2964e0dd7c04f401933c0651a))
+
+### Bug Fixes and Performance
+
+- avoid Bash 3.2 backslash parameter substitution in build_ssh_command ([2151a4c](https://github.com/ThanhNguyxnOrg/git-account-switcher/commit/2151a4cd1e3da7dde67322308e1f33b756795ca8))
+- override gpg.format to openpgp in local/bind, trim key fields, and expand ~\ paths ([7e2a540](https://github.com/ThanhNguyxnOrg/git-account-switcher/commit/7e2a54096839c89d2f547dc72a9a2703ea2a947a))
+- normalize inline sk-ssh/ecdsa signing keys with key:: and harden test assertions ([d5145b9](https://github.com/ThanhNguyxnOrg/git-account-switcher/commit/d5145b98e8738e774eb6b4f7573db8bc7aba545d))
+
+### Other changes
+
+- chore: gswitch v1.0.1 ([af413c3](https://github.com/ThanhNguyxnOrg/git-account-switcher/commit/af413c37dd7deb306984c97fcca7adef0a9b7f57))
+- chore: gswitch v1.0.1 ([da475c9](https://github.com/ThanhNguyxnOrg/git-account-switcher/commit/da475c9480ff6f1aec1ee3a836aeb134897ca3c0))
+- fix(ci): ensure macOS Bash 3.2 compatibility and fix SwitcherPs1 var in test-all.ps1 ([bc30d2a](https://github.com/ThanhNguyxnOrg/git-account-switcher/commit/bc30d2a74a284c5faf15fd9f32ab91dc4e8b21d7))
+
