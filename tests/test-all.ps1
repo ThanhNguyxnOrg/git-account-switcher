@@ -587,6 +587,30 @@ try {
             if ((git config --global user.signingkey) -ne "3AA5C34371567BD2") { throw "Expected GPG signingkey" }
             $fmt = git config --global gpg.format 2>$null
             if ($fmt) { throw "Expected gpg.format to be unset when switching from SSH to GPG, got: $fmt" }
+
+            # With SSH signing active globally, local switch and folder bind to GPG must override gpg.format to openpgp
+            $null = Invoke-Gswitch pubwork
+            if ((git config --global gpg.format) -ne "ssh") { throw "Expected global gpg.format=ssh" }
+            $lrepo = Join-Path $sandboxDir "sign-local-ps"
+            $bdir = Join-Path $sandboxDir "sign-bound-ps"
+            $bsub = Join-Path $bdir "sub"
+            New-Item -ItemType Directory -Path $lrepo, $bsub -Force | Out-Null
+            Push-Location $lrepo
+            try {
+                git init -q
+                $null = Invoke-Gswitch -l gpgacc
+                if ((git config gpg.format) -ne "openpgp") { throw "Expected local gpg.format=openpgp to override global ssh" }
+            } finally {
+                Pop-Location
+            }
+            $null = Invoke-Gswitch bind $bdir gpgacc
+            Push-Location $bsub
+            try {
+                git init -q
+                if ((git config gpg.format) -ne "openpgp") { throw "Expected bound gpg.format=openpgp to override global ssh" }
+            } finally {
+                Pop-Location
+            }
         } finally {
             $env:GIT_ACCOUNT_SWITCHER_CONFIG = $oldConfig
             $env:GIT_CONFIG_GLOBAL = $oldGlobal

@@ -99,13 +99,17 @@ validate_ssh_key_path() {
 
 expand_ssh_key_path() {
     local p="$1"
-    if [[ "$p" == "~/"* ]]; then
-        printf '%s/%s' "${GSWITCH_HOME%/}" "${p:2}"
-    elif [[ "$p" == "~" ]]; then
-        printf '%s' "${GSWITCH_HOME%/}"
-    else
-        printf '%s' "$p"
-    fi
+    case "$p" in
+        "~/"*|'~\'*)
+            printf '%s/%s' "${GSWITCH_HOME%/}" "${p:2}"
+            ;;
+        "~")
+            printf '%s' "${GSWITCH_HOME%/}"
+            ;;
+        *)
+            printf '%s' "$p"
+            ;;
+    esac
 }
 
 build_ssh_command() {
@@ -903,8 +907,10 @@ if skey:
     cfg_set('commit.gpgsign', 'true')
     if re.match(r'^(ssh-|sk-ssh-|ecdsa-sha2-|sk-ecdsa-|key::)', skey) or skey.endswith('.pub'):
         cfg_set('gpg.format', 'ssh')
+    else:
+        cfg_set('gpg.format', 'openpgp')
 if ssh_key:
-    expanded_ssh = (home.rstrip('/\\\\') + '/' + ssh_key[2:]) if ssh_key.startswith('~/') else (home.rstrip('/\\\\') if ssh_key == '~' else ssh_key)
+    expanded_ssh = (home.rstrip('/\\\\') + '/' + ssh_key[2:]) if ssh_key.startswith(('~/', '~\\\\')) else (home.rstrip('/\\\\') if ssh_key == '~' else ssh_key)
     expanded_ssh = expanded_ssh.replace('\\\\', '/')
     cfg_set('core.sshCommand', f'ssh -i {shlex.quote(expanded_ssh)} -o IdentitiesOnly=yes')
 for host in ('https://github.com', 'https://gist.github.com'):
@@ -1139,7 +1145,7 @@ import json, os, re, subprocess, sys
 cfg = os.environ['GIT_ACCOUNT_SWITCHER_CONFIG']
 home = os.environ.get('GIT_ACCOUNT_SWITCHER_HOME', os.path.expanduser('~'))
 def expand_p(p):
-    if p.startswith('~/'):
+    if p.startswith(('~/', '~\\\\')):
         return home.rstrip('/\\\\') + '/' + p[2:]
     return home.rstrip('/\\\\') if p == '~' else p
 try:
@@ -1814,7 +1820,7 @@ switch_account() {
             if is_ssh_signing_key "$signingkey"; then
                 git config --local gpg.format ssh
             else
-                git config --local --unset-all gpg.format 2>/dev/null || true
+                git config --local gpg.format openpgp
             fi
             echo -e "\033[0;32m[OK] Git signingkey (LOCAL) : $signingkey\033[0m"
         else
@@ -2052,9 +2058,9 @@ with open(os.environ['GIT_ACCOUNT_SWITCHER_CONFIG'], encoding='utf-8-sig') as f:
     data = json.load(f)
 
 def emit(a):
-    skey = a.get('signingkey') or a.get('signingKey') or ''
-    sshk = a.get('ssh_key') or a.get('sshKey') or ''
-    fields = [str(a.get('label') or ''), str(a.get('username') or ''), str(a.get('name') or ''), str(a.get('email') or ''), str(skey), str(sshk)]
+    skey = str(a.get('signingkey') or a.get('signingKey') or '').strip()
+    sshk = str(a.get('ssh_key') or a.get('sshKey') or '').strip()
+    fields = [str(a.get('label') or ''), str(a.get('username') or ''), str(a.get('name') or ''), str(a.get('email') or ''), skey, sshk]
     print('\x1f'.join(fields))
 
 # 1. Exact match

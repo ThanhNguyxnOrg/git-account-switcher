@@ -434,6 +434,27 @@ EOF
     [[ "$(git config --global user.signingkey)" == "3AA5C34371567BD2" ]]
     [[ "$(git config --global commit.gpgsign)" == "true" ]]
     ! git config --global gpg.format >/dev/null 2>&1
+
+    # With SSH signing active globally, local switch and folder bind to GPG must override gpg.format to openpgp
+    "$SWITCHER" pubwork >/dev/null 2>&1
+    [[ "$(git config --global gpg.format)" == "ssh" ]]
+    local lrepo="$SANDBOX_DIR/sign-local-repo"
+    local bdir="$SANDBOX_DIR/sign-bound"
+    mkdir -p "$lrepo" "$bdir/sub"
+    git -C "$lrepo" init -q
+    (
+        cd "$lrepo"
+        "$SWITCHER" -l gpgacc >/dev/null 2>&1
+        [[ "$(git config gpg.format)" == "openpgp" ]]
+        [[ "$(git config user.signingkey)" == "3AA5C34371567BD2" ]]
+    )
+    "$SWITCHER" bind "$bdir" gpgacc >/dev/null 2>&1
+    git -C "$bdir/sub" init -q
+    (
+        cd "$bdir/sub"
+        [[ "$(git config gpg.format)" == "openpgp" ]]
+        [[ "$(git config user.signingkey)" == "3AA5C34371567BD2" ]]
+    )
 )
 
 test_ssh_key_transport_and_doctor() (

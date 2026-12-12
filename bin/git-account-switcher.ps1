@@ -164,8 +164,10 @@ function Get-Accounts {
                 $json = $raw | ConvertFrom-Json
                 $idx = 1
                 foreach ($item in $json) {
-                    $sKey = if ($item.signingkey) { [string]$item.signingkey } elseif ($item.signingKey) { [string]$item.signingKey } else { $null }
-                    $sshKey = if ($item.ssh_key) { [string]$item.ssh_key } elseif ($item.sshKey) { [string]$item.sshKey } else { $null }
+                    $sKey = if ($item.signingkey) { ([string]$item.signingkey).Trim() } elseif ($item.signingKey) { ([string]$item.signingKey).Trim() } else { $null }
+                    if (-not $sKey) { $sKey = $null }
+                    $sshKey = if ($item.ssh_key) { ([string]$item.ssh_key).Trim() } elseif ($item.sshKey) { ([string]$item.sshKey).Trim() } else { $null }
+                    if (-not $sshKey) { $sshKey = $null }
                     $null = $list.Add([PSCustomObject]@{
                         Index       = $idx
                         Key         = [string]$item.key
@@ -453,7 +455,7 @@ function Switch-Account($acc, [bool]$isLocalSwitch, [bool]$clearLocalSwitch) {
             if (Test-IsSshSigningKey $acc.SigningKey) {
                 git config --local gpg.format ssh
             } else {
-                git config --local --unset-all gpg.format 2>$null
+                git config --local gpg.format openpgp
             }
             Write-Host "[OK] Git signingkey (LOCAL) : $($acc.SigningKey)" -ForegroundColor Green
         } else {
@@ -1009,6 +1011,8 @@ function Bind-FolderToAccount([string]$folderPath, [string]$targetAccount) {
         git config -f $profileConfigFile commit.gpgsign true
         if (Test-IsSshSigningKey $match.SigningKey) {
             git config -f $profileConfigFile gpg.format ssh
+        } else {
+            git config -f $profileConfigFile gpg.format openpgp
         }
     }
     if ($match.SshKey) {
