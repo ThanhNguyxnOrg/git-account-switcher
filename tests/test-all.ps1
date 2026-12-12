@@ -555,7 +555,7 @@ try {
                 if ($profBytes[0] -eq 0xEF) { throw "PowerShell profile starts with a UTF-8 BOM." }
             }
             $compText = Get-Content -Path $compFile -Raw -Encoding UTF8
-            if ($compText -match "open\('\$cfg'\)") { throw "completion.bash still interpolates cfg directly into Python code." }
+            if ($compText -match 'open\(''\$cfg''\)') { throw "completion.bash still interpolates cfg directly into Python code." }
             if ($compText -notmatch "GSWITCH_COMPLETION_CFG=") { throw "completion.bash missing GSWITCH_COMPLETION_CFG env pass-through." }
         } finally {
             $env:GIT_ACCOUNT_SWITCHER_CONFIG = $oldConfig
@@ -583,6 +583,7 @@ try {
             if ((git config --global gpg.format) -ne "ssh") { throw "Expected gpg.format=ssh for .pub signingkey" }
             $null = Invoke-Gswitch fido
             if ((git config --global gpg.format) -ne "ssh") { throw "Expected gpg.format=ssh for sk-ssh-* signingkey" }
+            if ((git config --global user.signingkey) -ne "key::sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29t") { throw "Expected key:: prefix for bare sk-ssh-* signingkey" }
             $null = Invoke-Gswitch gpgacc
             if ((git config --global user.signingkey) -ne "3AA5C34371567BD2") { throw "Expected GPG signingkey" }
             $fmt = git config --global gpg.format 2>$null

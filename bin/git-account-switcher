@@ -84,6 +84,15 @@ is_ssh_signing_key() {
     [[ "$k" =~ ^(ssh-|sk-ssh-|ecdsa-sha2-|sk-ecdsa-|key::) || "$k" == *.pub ]]
 }
 
+normalize_signing_key() {
+    local k="$1"
+    if [[ "$k" =~ ^(sk-ssh-|sk-ecdsa-|ecdsa-sha2-) && "$k" != *.pub ]]; then
+        printf 'key::%s' "$k"
+    else
+        printf '%s' "$k"
+    fi
+}
+
 validate_ssh_key_path() {
     local p="$1"
     [[ -z "$p" ]] && return 0
@@ -903,6 +912,8 @@ def cfg_set(*args):
 cfg_set('user.name', match['name'])
 cfg_set('user.email', match['email'])
 if skey:
+    if re.match(r'^(sk-ssh-|sk-ecdsa-|ecdsa-sha2-)', skey) and not skey.endswith('.pub'):
+        skey = 'key::' + skey
     cfg_set('user.signingkey', skey)
     cfg_set('commit.gpgsign', 'true')
     if re.match(r'^(ssh-|sk-ssh-|ecdsa-sha2-|sk-ecdsa-|key::)', skey) or skey.endswith('.pub'):
@@ -1796,6 +1807,9 @@ switch_account() {
     local ssh_cmd=""
     if [[ -n "$ssh_key" ]]; then
         ssh_cmd=$(build_ssh_command "$ssh_key")
+    fi
+    if [[ -n "$signingkey" ]]; then
+        signingkey=$(normalize_signing_key "$signingkey")
     fi
 
     if [[ "$is_local" == "true" ]]; then

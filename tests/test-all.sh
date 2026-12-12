@@ -422,48 +422,48 @@ test_ssh_signing_and_gpg_reset() (
   }
 ]
 EOF
-    "$SWITCHER" pubwork >/dev/null 2>&1
-    [[ "$(git config --global gpg.format)" == "ssh" ]]
-    [[ "$(git config --global user.signingkey)" == "~/.ssh/id_work.pub" ]]
+    "$SWITCHER" pubwork >/dev/null 2>&1 || return 1
+    [[ "$(git config --global gpg.format)" == "ssh" ]] || return 1
+    [[ "$(git config --global user.signingkey)" == "~/.ssh/id_work.pub" ]] || return 1
 
-    "$SWITCHER" fido >/dev/null 2>&1
-    [[ "$(git config --global gpg.format)" == "ssh" ]]
+    "$SWITCHER" fido >/dev/null 2>&1 || return 1
+    [[ "$(git config --global gpg.format)" == "ssh" ]] || return 1
+    [[ "$(git config --global user.signingkey)" == "key::sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29t" ]] || return 1
 
     # Switching from SSH-signed account to GPG-signed account must unset gpg.format
-    "$SWITCHER" gpgacc >/dev/null 2>&1
-    [[ "$(git config --global user.signingkey)" == "3AA5C34371567BD2" ]]
-    [[ "$(git config --global commit.gpgsign)" == "true" ]]
-    ! git config --global gpg.format >/dev/null 2>&1
+    "$SWITCHER" gpgacc >/dev/null 2>&1 || return 1
+    [[ "$(git config --global user.signingkey)" == "3AA5C34371567BD2" ]] || return 1
+    [[ "$(git config --global commit.gpgsign)" == "true" ]] || return 1
+    ! git config --global gpg.format >/dev/null 2>&1 || return 1
 
     # With SSH signing active globally, local switch and folder bind to GPG must override gpg.format to openpgp
-    "$SWITCHER" pubwork >/dev/null 2>&1
-    [[ "$(git config --global gpg.format)" == "ssh" ]]
+    "$SWITCHER" pubwork >/dev/null 2>&1 || return 1
+    [[ "$(git config --global gpg.format)" == "ssh" ]] || return 1
     local lrepo="$SANDBOX_DIR/sign-local-repo"
     local bdir="$SANDBOX_DIR/sign-bound"
-    mkdir -p "$lrepo" "$bdir/sub"
-    git -C "$lrepo" init -q
+    mkdir -p "$lrepo" "$bdir/sub" || return 1
+    git -C "$lrepo" init -q || return 1
     (
-        cd "$lrepo"
-        "$SWITCHER" -l gpgacc >/dev/null 2>&1
-        [[ "$(git config gpg.format)" == "openpgp" ]]
-        [[ "$(git config user.signingkey)" == "3AA5C34371567BD2" ]]
-    )
-    "$SWITCHER" bind "$bdir" gpgacc >/dev/null 2>&1
-    git -C "$bdir/sub" init -q
+        cd "$lrepo" || exit 1
+        "$SWITCHER" -l gpgacc >/dev/null 2>&1 || exit 1
+        [[ "$(git config gpg.format)" == "openpgp" ]] || exit 1
+        [[ "$(git config user.signingkey)" == "3AA5C34371567BD2" ]] || exit 1
+    ) || return 1
+    "$SWITCHER" bind "$bdir" gpgacc >/dev/null 2>&1 || return 1
+    git -C "$bdir/sub" init -q || return 1
     (
-        cd "$bdir/sub"
-        [[ "$(git config gpg.format)" == "openpgp" ]]
-        [[ "$(git config user.signingkey)" == "3AA5C34371567BD2" ]]
-    )
+        cd "$bdir/sub" || exit 1
+        [[ "$(git config gpg.format)" == "openpgp" ]] || exit 1
+        [[ "$(git config user.signingkey)" == "3AA5C34371567BD2" ]] || exit 1
+    ) || return 1
 )
 
 test_ssh_key_transport_and_doctor() (
-    set -e
     local thome="$SANDBOX_DIR/ssh-home"
     local repo="$SANDBOX_DIR/ssh-repo"
     local bound="$SANDBOX_DIR/ssh-bound"
-    mkdir -p "$thome/.config/git-account-switcher" "$thome/.ssh" "$repo" "$bound/subrepo"
-    touch "$thome/.ssh/id_ed25519_work"
+    mkdir -p "$thome/.config/git-account-switcher" "$thome/.ssh" "$repo" "$bound/subrepo" || return 1
+    touch "$thome/.ssh/id_ed25519_work" || return 1
     export GIT_ACCOUNT_SWITCHER_HOME="$thome"
     export GIT_ACCOUNT_SWITCHER_CONFIG="$thome/.config/git-account-switcher/accounts.json"
     export GIT_CONFIG_GLOBAL="$thome/.gitconfig"
@@ -491,50 +491,49 @@ test_ssh_key_transport_and_doctor() (
 ]
 EOF
     # Global switch sets core.sshCommand with expanded path and IdentitiesOnly=yes
-    "$SWITCHER" sshwork >/dev/null 2>&1
+    "$SWITCHER" sshwork >/dev/null 2>&1 || return 1
     local gcmd
-    gcmd=$(git config --global core.sshCommand)
-    [[ "$gcmd" == "ssh -i "*id_ed25519_work*" -o IdentitiesOnly=yes" ]]
+    gcmd=$(git config --global core.sshCommand) || return 1
+    [[ "$gcmd" == "ssh -i "*id_ed25519_work*" -o IdentitiesOnly=yes" ]] || return 1
 
     # Switching to account without ssh_key unsets global core.sshCommand
-    "$SWITCHER" plain >/dev/null 2>&1
-    ! git config --global core.sshCommand >/dev/null 2>&1
+    "$SWITCHER" plain >/dev/null 2>&1 || return 1
+    ! git config --global core.sshCommand >/dev/null 2>&1 || return 1
 
     # Local switch + SSH remote passes doctor & status
-    git -C "$repo" init -q
-    git -C "$repo" remote add origin git@github.com:org/private-repo.git
+    git -C "$repo" init -q || return 1
+    git -C "$repo" remote add origin git@github.com:org/private-repo.git || return 1
     (
-        cd "$repo"
-        "$SWITCHER" -l sshwork >/dev/null 2>&1
+        cd "$repo" || exit 1
+        "$SWITCHER" -l sshwork >/dev/null 2>&1 || exit 1
         local lcmd
-        lcmd=$(git config --local core.sshCommand)
-        [[ "$lcmd" == "ssh -i "*id_ed25519_work*" -o IdentitiesOnly=yes" ]]
+        lcmd=$(git config --local core.sshCommand) || exit 1
+        [[ "$lcmd" == "ssh -i "*id_ed25519_work*" -o IdentitiesOnly=yes" ]] || exit 1
         local status_out doc_out
-        status_out=$("$SWITCHER" status)
-        echo "$status_out" | grep -q "Remote uses SSH with configured core.sshCommand"
-        doc_out=$("$SWITCHER" doctor)
-        echo "$doc_out" | grep -q "Remote uses SSH transport with per-account core.sshCommand"
+        status_out=$("$SWITCHER" status) || exit 1
+        echo "$status_out" | grep -q "Remote uses SSH with configured core.sshCommand" || exit 1
+        doc_out=$("$SWITCHER" doctor) || exit 1
+        echo "$doc_out" | grep -q "Remote uses SSH transport with per-account core.sshCommand" || exit 1
         # --clear-local removes local core.sshCommand
-        "$SWITCHER" --clear-local plain >/dev/null 2>&1
-        ! git config --local core.sshCommand >/dev/null 2>&1
-    )
+        "$SWITCHER" --clear-local plain >/dev/null 2>&1 || exit 1
+        ! git config --local core.sshCommand >/dev/null 2>&1 || exit 1
+    ) || return 1
 
     # Folder bind writes core.sshCommand into generated profile gitconfig
-    "$SWITCHER" bind "$bound" sshwork >/dev/null 2>&1
+    "$SWITCHER" bind "$bound" sshwork >/dev/null 2>&1 || return 1
     (
-        cd "$bound/subrepo"
-        git init -q
+        cd "$bound/subrepo" || exit 1
+        git init -q || exit 1
         local bcmd
-        bcmd=$(git config core.sshCommand)
-        [[ "$bcmd" == "ssh -i "*id_ed25519_work*" -o IdentitiesOnly=yes" ]]
-    )
+        bcmd=$(git config core.sshCommand) || exit 1
+        [[ "$bcmd" == "ssh -i "*id_ed25519_work*" -o IdentitiesOnly=yes" ]] || exit 1
+    ) || return 1
 )
 
 test_ssh_key_injection_rejected() (
-    set -e
     local ihome="$SANDBOX_DIR/inj-home"
     local bdir="$SANDBOX_DIR/inj-bound"
-    mkdir -p "$ihome/.config/git-account-switcher" "$bdir"
+    mkdir -p "$ihome/.config/git-account-switcher" "$bdir" || return 1
     export GIT_ACCOUNT_SWITCHER_HOME="$ihome"
     export GIT_ACCOUNT_SWITCHER_CONFIG="$ihome/.config/git-account-switcher/accounts.json"
     export GIT_CONFIG_GLOBAL="$ihome/.gitconfig"
@@ -553,15 +552,14 @@ test_ssh_key_injection_rejected() (
 ]
 EOF
     if "$SWITCHER" evil >/dev/null 2>&1; then return 1; fi
-    ! git config --global core.sshCommand >/dev/null 2>&1
+    ! git config --global core.sshCommand >/dev/null 2>&1 || return 1
     if "$SWITCHER" bind "$bdir" evil >/dev/null 2>&1; then return 1; fi
-    [[ ! -f "$ihome/.gitconfig-evil" ]]
+    [[ ! -f "$ihome/.gitconfig-evil" ]] || return 1
 )
 
 test_ps1_completion_no_cfg_interpolation() (
-    set -e
-    ! grep -q "with open('\$cfg')" "$SCRIPT_DIR/../bin/git-account-switcher.ps1"
-    grep -q "GSWITCH_COMPLETION_CFG=" "$SCRIPT_DIR/../bin/git-account-switcher.ps1"
+    ! grep -q "with open('\$cfg')" "$SCRIPT_DIR/../bin/git-account-switcher.ps1" || return 1
+    grep -q "GSWITCH_COMPLETION_CFG=" "$SCRIPT_DIR/../bin/git-account-switcher.ps1" || return 1
 )
 
 assert_test "Bash Script Syntax Validation" test_syntax

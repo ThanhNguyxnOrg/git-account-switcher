@@ -124,6 +124,14 @@ function Test-IsSshSigningKey([string]$Key) {
     return ($Key -match '^(ssh-|sk-ssh-|ecdsa-sha2-|sk-ecdsa-|key::)' -or $Key.EndsWith('.pub'))
 }
 
+function Format-SigningKey([string]$Key) {
+    if (-not $Key) { return $null }
+    if ($Key -match '^(sk-ssh-|sk-ecdsa-|ecdsa-sha2-)' -and -not $Key.EndsWith('.pub')) {
+        return "key::$Key"
+    }
+    return $Key
+}
+
 function Test-SafeSshKeyPath([string]$Path) {
     if (-not $Path) { return $true }
     if ($Path -match '[\r\n]' -or $Path.StartsWith('-')) { return $false }
@@ -435,6 +443,7 @@ function Switch-Account($acc, [bool]$isLocalSwitch, [bool]$clearLocalSwitch) {
 
     $helperCommand = Get-CredHelperCommand $acc.Username
     $sshCmd = if ($acc.SshKey) { Build-SshCommand $acc.SshKey } else { $null }
+    $resolvedSignKey = Format-SigningKey $acc.SigningKey
 
     # 2. Switch Git Identity & Credential Helper
     if ($isLocalSwitch) {
@@ -449,15 +458,15 @@ function Switch-Account($acc, [bool]$isLocalSwitch, [bool]$clearLocalSwitch) {
         Add-GitEmptyConfigValue @("--local") "credential.https://gist.github.com.helper" | Out-Null
         git config --local --add credential.https://gist.github.com.helper $helperCommand
 
-        if ($acc.SigningKey) {
-            git config --local user.signingkey "$($acc.SigningKey)"
+        if ($resolvedSignKey) {
+            git config --local user.signingkey "$resolvedSignKey"
             git config --local commit.gpgsign true
-            if (Test-IsSshSigningKey $acc.SigningKey) {
+            if (Test-IsSshSigningKey $resolvedSignKey) {
                 git config --local gpg.format ssh
             } else {
                 git config --local gpg.format openpgp
             }
-            Write-Host "[OK] Git signingkey (LOCAL) : $($acc.SigningKey)" -ForegroundColor Green
+            Write-Host "[OK] Git signingkey (LOCAL) : $resolvedSignKey" -ForegroundColor Green
         } else {
             git config --local --unset-all user.signingkey 2>$null
             git config --local --unset-all commit.gpgsign 2>$null
@@ -507,15 +516,15 @@ function Switch-Account($acc, [bool]$isLocalSwitch, [bool]$clearLocalSwitch) {
 
         git config --global user.name "$($acc.Name)"
         git config --global user.email "$($acc.Email)"
-        if ($acc.SigningKey) {
-            git config --global user.signingkey "$($acc.SigningKey)"
+        if ($resolvedSignKey) {
+            git config --global user.signingkey "$resolvedSignKey"
             git config --global commit.gpgsign true
-            if (Test-IsSshSigningKey $acc.SigningKey) {
+            if (Test-IsSshSigningKey $resolvedSignKey) {
                 git config --global gpg.format ssh
             } else {
                 git config --global --unset-all gpg.format 2>$null
             }
-            Write-Host "[OK] Git signingkey (GLOBAL): $($acc.SigningKey)" -ForegroundColor Green
+            Write-Host "[OK] Git signingkey (GLOBAL): $resolvedSignKey" -ForegroundColor Green
         } else {
             git config --global --unset-all user.signingkey 2>$null
             git config --global --unset-all commit.gpgsign 2>$null
@@ -1007,9 +1016,10 @@ function Bind-FolderToAccount([string]$folderPath, [string]$targetAccount) {
     git config -f $profileConfigFile user.name $match.Name
     git config -f $profileConfigFile user.email $match.Email
     if ($match.SigningKey) {
-        git config -f $profileConfigFile user.signingkey $match.SigningKey
+        $resolvedSignKey = Format-SigningKey $match.SigningKey
+        git config -f $profileConfigFile user.signingkey $resolvedSignKey
         git config -f $profileConfigFile commit.gpgsign true
-        if (Test-IsSshSigningKey $match.SigningKey) {
+        if (Test-IsSshSigningKey $resolvedSignKey) {
             git config -f $profileConfigFile gpg.format ssh
         } else {
             git config -f $profileConfigFile gpg.format openpgp
