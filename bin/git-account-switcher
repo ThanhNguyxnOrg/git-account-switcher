@@ -112,7 +112,7 @@ build_ssh_command() {
     local raw_path="$1"
     local expanded quoted
     expanded=$(expand_ssh_key_path "$raw_path")
-    expanded="${expanded//\\//}"
+    expanded=$(printf '%s' "$expanded" | tr '\\' '/')
     quoted=$(sh_single_quote "$expanded")
     printf 'ssh -i %s -o IdentitiesOnly=yes' "$quoted"
 }

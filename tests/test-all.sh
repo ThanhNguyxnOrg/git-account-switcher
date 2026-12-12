@@ -499,11 +499,14 @@ EOF
     )
 
     # Folder bind writes core.sshCommand into generated profile gitconfig
-    git -C "$bound/subrepo" init -q
     "$SWITCHER" bind "$bound" sshwork >/dev/null 2>&1
-    local bcmd
-    bcmd=$(git -C "$bound/subrepo" config core.sshCommand)
-    [[ "$bcmd" == "ssh -i "*id_ed25519_work*" -o IdentitiesOnly=yes" ]]
+    (
+        cd "$bound/subrepo"
+        git init -q
+        local bcmd
+        bcmd=$(git config core.sshCommand)
+        [[ "$bcmd" == "ssh -i "*id_ed25519_work*" -o IdentitiesOnly=yes" ]]
+    )
 )
 
 test_ssh_key_injection_rejected() (
