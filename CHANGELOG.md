@@ -52,3 +52,11 @@
 - chore: gswitch v1.0.1 ([da475c9](https://github.com/ThanhNguyxnOrg/git-account-switcher/commit/da475c9480ff6f1aec1ee3a836aeb134897ca3c0))
 - fix(ci): ensure macOS Bash 3.2 compatibility and fix SwitcherPs1 var in test-all.ps1 ([bc30d2a](https://github.com/ThanhNguyxnOrg/git-account-switcher/commit/bc30d2a74a284c5faf15fd9f32ab91dc4e8b21d7))
 
+## [1.1.1] - 2026-12-18
+
+### Other changes
+
+- chore: gswitch v1.1.0 ([4f470c8](https://github.com/ThanhNguyxnOrg/git-account-switcher/commit/4f470c8325bfe930c62206be619f77ab36de562f))
+- chore: gswitch v1.1.0 ([bc5873d](https://github.com/ThanhNguyxnOrg/git-account-switcher/commit/bc5873db2a3e52b206d4d20021cb24057ee45c0a))
+- fix(ci): run package smoke after manifest sync (#12) ([b7126c6](https://github.com/ThanhNguyxnOrg/git-account-switcher/commit/b7126c6fe8d2a8296cee851f3d3008b771ba6810))
+
