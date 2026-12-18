@@ -7,6 +7,11 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: publish-package-manager-metadata
+  cancel-in-progress: false
+  queue: max
+
 jobs:
   sync-package-managers:
     name: Sync Homebrew and Scoop manifests
@@ -29,19 +34,21 @@ jobs:
       - name: Download published package manifests
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           set -euo pipefail
           mkdir -p dist
-          gh release download "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --pattern 'gswitch.rb' --pattern 'gswitch.json' --dir dist --clobber
+          gh release download "$RELEASE_TAG" --repo "${GITHUB_REPOSITORY}" --pattern 'gswitch.rb' --pattern 'gswitch.json' --dir dist --clobber
           test -s dist/gswitch.rb
           test -s dist/gswitch.json
 
       - name: Sync package manager repositories
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           set -euo pipefail
-          version="${GITHUB_REF_NAME#v}"
+          version="${RELEASE_TAG#v}"
           update_file() {
             path="$1"
             src="$2"
@@ -58,3 +65,9 @@ jobs:
           }
           update_file Formula/gswitch.rb dist/gswitch.rb "chore: gswitch v$version"
           update_file bucket/gswitch.json dist/gswitch.json "chore: gswitch v$version"
+
+  smoke:
+    needs: sync-package-managers
+    uses: ./.github/workflows/package-smoke.yml
+    with:
+      tag: ${{ github.event.release.tag_name }}
