@@ -174,8 +174,9 @@ Pushing a `v*` tag triggers the Release workflow as **`ThanhNguyxnAgent`**:
 
 1. Builds and attests the release archives/manifests.
 2. Syncs `Formula/gswitch.rb` and `bucket/gswitch.json` into `master`.
-3. Packs, smoke-tests, and pushes the Chocolatey package with `CHOCO_API_KEY`.
-4. Triggers Homebrew/Scoop install smoke tests.
+3. After both manifests are synced, installs through Homebrew and Scoop and checks the installed version against the release tag.
+
+Chocolatey runs separately after publication: it packs, smoke-tests, and pushes the package with `CHOCO_API_KEY`.
 
 Package-managed installs still upgrade through their manager (`brew upgrade`, `scoop update`, `choco upgrade`).
 

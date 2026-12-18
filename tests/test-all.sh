@@ -365,6 +365,17 @@ test_release_version_check() (
     [[ "$out" == '::error::'* ]]
 )
 
+test_installed_version_check() (
+    local checker="$SCRIPT_DIR/../scripts/verify-installed-version.sh"
+    local installed="$SANDBOX_DIR/fake-gswitch" out
+    printf '%s\n' '#!/usr/bin/env bash' '[[ "$1" == version ]] || exit 1' \
+        'printf "\033[0;36mgit-account-switcher (gswitch) %s\033[0m\n" "$FAKE_INSTALLED_TAG"' > "$installed"
+    chmod +x "$installed"
+    FAKE_INSTALLED_TAG=v1.2.3 bash "$checker" v1.2.3 "$installed" || return 1
+    if out=$(FAKE_INSTALLED_TAG=v1.2.30 bash "$checker" v1.2.3 "$installed"); then return 1; fi
+    [[ "$out" == '::error::Expected installed version v1.2.3, got '*v1.2.30* ]]
+)
+
 test_uninstall_cleanup() (
     set -e
     local uh="$SANDBOX_DIR/uninstall-home"
@@ -566,6 +577,7 @@ assert_test "Bash Script Syntax Validation" test_syntax
 assert_test "Help flag execution ('help')" test_help
 assert_test "Version command execution ('version' & '-v')" test_version
 assert_test "Release version check rejects mismatches" test_release_version_check
+assert_test "Installed version check rejects mismatches" test_installed_version_check
 assert_test "Update command execution ('update')" test_update
 assert_test "Shell completion script generator ('completion bash')" test_completion
 assert_test "README Bash installer verifies before running" test_readme_verified_installer

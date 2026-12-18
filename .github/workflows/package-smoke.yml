@@ -2,32 +2,85 @@ name: Package smoke
 
 on:
   workflow_dispatch:
-  workflow_run:
-    workflows: ["Release"]
-    types: [completed]
+    inputs:
+      tag:
+        description: Published release tag already synced to Homebrew and Scoop.
+        type: string
+        required: true
+  workflow_call:
+    inputs:
+      tag:
+        description: Published release tag synced by the manifest-update job.
+        type: string
+        required: true
 
 permissions:
   contents: read
 
 jobs:
+  verify-manifests:
+    name: Verify published manifests for manual smoke
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Compare the live manifests with the release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ "$RELEASE_TAG" != v?* ]]; then
+            echo "::error::Provide a version tag starting with v"
+            exit 1
+          fi
+          release_status="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)"
+          if [[ "$release_status" != false ]]; then
+            echo "::error::Release $RELEASE_TAG is not published"
+            exit 1
+          fi
+          assets="$(mktemp -d)"
+          trap 'rm -rf "$assets"' EXIT
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern 'gswitch.rb' --pattern 'gswitch.json' --dir "$assets"
+          for path in Formula/gswitch.rb bucket/gswitch.json; do
+            gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/$path" > "$assets/live"
+            if ! cmp -s "$assets/${path##*/}" "$assets/live"; then
+              echo "::error::$path does not match the published release $RELEASE_TAG"
+              exit 1
+            fi
+          done
+
   homebrew:
+    needs: verify-manifests
+    if: "!cancelled() && (github.event_name == 'release' || needs.verify-manifests.result == 'success')"
     name: Homebrew
     runs-on: macos-latest
+    timeout-minutes: 15
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      RELEASE_TAG: ${{ inputs.tag }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Install and verify via custom tap
         run: |
           brew tap ThanhNguyxnOrg/gswitch https://github.com/ThanhNguyxnOrg/git-account-switcher
           brew trust --tap ThanhNguyxnOrg/gswitch 2>/dev/null || true
           brew install ThanhNguyxnOrg/gswitch/gswitch
-          "$(brew --prefix)/bin/gswitch" version
+          bash scripts/verify-installed-version.sh "$RELEASE_TAG" "$(brew --prefix)/bin/gswitch"
           brew uninstall gswitch
 
   scoop:
+    needs: verify-manifests
+    if: "!cancelled() && (github.event_name == 'release' || needs.verify-manifests.result == 'success')"
     name: Scoop
     runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
     steps:
       - name: Install Scoop
         shell: powershell
@@ -39,7 +92,14 @@ jobs:
         run: |
           $scoop = Join-Path $env:USERPROFILE "scoop\shims\scoop.cmd"
           & $scoop bucket add gswitch https://github.com/ThanhNguyxnOrg/git-account-switcher
+          if ($LASTEXITCODE -ne 0) { throw 'Could not add the Scoop bucket' }
           & $scoop install gswitch
+          if ($LASTEXITCODE -ne 0) { throw 'Scoop install failed' }
           $bin = Join-Path $env:USERPROFILE "scoop\shims\gswitch.cmd"
-          & $bin version
+          $installed = ((& $bin version | Out-String).Trim()) -replace '\x1b\[[0-9;]*m', ''
+          if ($LASTEXITCODE -ne 0 -or $installed -cne "git-account-switcher (gswitch) $env:RELEASE_TAG") {
+            throw "Expected installed version $env:RELEASE_TAG, got '$installed'"
+          }
+          Write-Host "Verified Scoop version $env:RELEASE_TAG"
           & $scoop uninstall gswitch
+          if ($LASTEXITCODE -ne 0) { throw 'Scoop uninstall failed' }
