@@ -19,15 +19,18 @@ permissions:
 
 jobs:
   verify-manifests:
-    name: Verify published manifests for manual smoke
-    if: github.event_name == 'workflow_dispatch'
+    name: Verify the published manifest snapshot
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.manifests.outputs.sha }}
     steps:
       - name: Compare the live manifests with the release assets
+        id: manifests
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.tag }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
           if [[ "$RELEASE_TAG" != v?* ]]; then
@@ -43,17 +46,22 @@ jobs:
           trap 'rm -rf "$assets"' EXIT
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
             --pattern 'gswitch.rb' --pattern 'gswitch.json' --dir "$assets"
+          sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$DEFAULT_BRANCH" --jq .sha)"
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Could not resolve the package manifest snapshot"
+            exit 1
+          fi
           for path in Formula/gswitch.rb bucket/gswitch.json; do
-            gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/$path" > "$assets/live"
+            gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/$path?ref=$sha" > "$assets/live"
             if ! cmp -s "$assets/${path##*/}" "$assets/live"; then
               echo "::error::$path does not match the published release $RELEASE_TAG"
               exit 1
             fi
           done
+          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
 
   homebrew:
     needs: verify-manifests
-    if: "!cancelled() && (github.event_name == 'release' || needs.verify-manifests.result == 'success')"
     name: Homebrew
     runs-on: macos-latest
     timeout-minutes: 15
@@ -61,6 +69,7 @@ jobs:
       HOMEBREW_NO_AUTO_UPDATE: "1"
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
       RELEASE_TAG: ${{ inputs.tag }}
+      MANIFEST_SHA: ${{ needs.verify-manifests.outputs.sha }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -69,18 +78,21 @@ jobs:
         run: |
           brew tap ThanhNguyxnOrg/gswitch https://github.com/ThanhNguyxnOrg/git-account-switcher
           brew trust --tap ThanhNguyxnOrg/gswitch 2>/dev/null || true
+          tap="$(brew --repo ThanhNguyxnOrg/gswitch)"
+          git -C "$tap" fetch origin "$MANIFEST_SHA"
+          git -C "$tap" checkout --detach "$MANIFEST_SHA"
           brew install ThanhNguyxnOrg/gswitch/gswitch
           bash scripts/verify-installed-version.sh "$RELEASE_TAG" "$(brew --prefix)/bin/gswitch"
           brew uninstall gswitch
 
   scoop:
     needs: verify-manifests
-    if: "!cancelled() && (github.event_name == 'release' || needs.verify-manifests.result == 'success')"
     name: Scoop
     runs-on: windows-latest
     timeout-minutes: 15
     env:
       RELEASE_TAG: ${{ inputs.tag }}
+      MANIFEST_SHA: ${{ needs.verify-manifests.outputs.sha }}
     steps:
       - name: Install Scoop
         shell: powershell
@@ -93,7 +105,12 @@ jobs:
           $scoop = Join-Path $env:USERPROFILE "scoop\shims\scoop.cmd"
           & $scoop bucket add gswitch https://github.com/ThanhNguyxnOrg/git-account-switcher
           if ($LASTEXITCODE -ne 0) { throw 'Could not add the Scoop bucket' }
-          & $scoop install gswitch
+          $bucket = Join-Path $env:USERPROFILE "scoop\buckets\gswitch"
+          git -C $bucket fetch origin $env:MANIFEST_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'Could not fetch the verified Scoop manifest snapshot' }
+          git -C $bucket checkout --detach $env:MANIFEST_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'Could not check out the verified Scoop manifest snapshot' }
+          & $scoop install --no-update-scoop gswitch/gswitch
           if ($LASTEXITCODE -ne 0) { throw 'Scoop install failed' }
           $bin = Join-Path $env:USERPROFILE "scoop\shims\gswitch.cmd"
           $installed = ((& $bin version | Out-String).Trim()) -replace '\x1b\[[0-9;]*m', ''
