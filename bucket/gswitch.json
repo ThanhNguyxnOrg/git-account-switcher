@@ -1,11 +1,11 @@
 {
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Fast multi-account GitHub and Git identity switcher",
   "homepage": "https://github.com/ThanhNguyxnOrg/git-account-switcher",
   "license": "MIT",
-  "url": "https://github.com/ThanhNguyxnOrg/git-account-switcher/releases/download/v1.1.0/gswitch-v1.1.0.zip",
-  "hash": "10538723261cc2d2d5557c4287695529317a2b654f090aa558638e5906b7ef53",
-  "extract_dir": "gswitch-v1.1.0",
+  "url": "https://github.com/ThanhNguyxnOrg/git-account-switcher/releases/download/v1.1.1/gswitch-v1.1.1.zip",
+  "hash": "42b61f080c633f381a165ab3e96b6fd923010dff0cbae4a47af8958de9e87cc3",
+  "extract_dir": "gswitch-v1.1.1",
   "bin": [
     ["bin\\gswitch.cmd", "gswitch"],
     ["bin\\git-account-switcher.cmd", "git-account-switcher"],
