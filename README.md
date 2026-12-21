@@ -67,14 +67,14 @@ Choose your preferred setup method:
 
 #### Step 1: Download, verify, and run the installer
 
-Sign in with `gh auth login` and use a GitHub CLI version that supports `gh attestation verify --source-ref`. The examples pin `v1.1.0`; to install another version, set `tag` to a specific [published release tag](https://github.com/ThanhNguyxnOrg/git-account-switcher/releases). Both commands check the downloaded installer's attestation against the tag and this repository's `release.yml` workflow on a GitHub-hosted runner. They only run the installer if verification succeeds, and pass the same tag to it.
+Sign in with `gh auth login` and use a GitHub CLI version that supports `gh attestation verify --source-ref`. The examples pin `v1.1.1`; to install another version, set `tag` to a specific [published release tag](https://github.com/ThanhNguyxnOrg/git-account-switcher/releases). Both commands check the downloaded installer's attestation against the tag and this repository's `release.yml` workflow on a GitHub-hosted runner. They only run the installer if verification succeeds, and pass the same tag to it.
 
 **Windows (PowerShell):**
 ```powershell
 & {
     $ErrorActionPreference = 'Stop'
     $repo = 'ThanhNguyxnOrg/git-account-switcher'
-    $tag = 'v1.1.0'
+    $tag = 'v1.1.1'
     $dir = Join-Path ([System.IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
     $installer = Join-Path $dir 'install.ps1'
     $previousTag = $env:GSWITCH_INSTALL_TAG
@@ -96,7 +96,7 @@ Sign in with `gh auth login` and use a GitHub CLI version that supports `gh atte
 ```bash
 (
   repo='ThanhNguyxnOrg/git-account-switcher'
-  tag='v1.1.0'
+  tag='v1.1.1'
   dir="$(mktemp -d)" || exit 1
   trap 'rm -rf "$dir"' EXIT
 
