@@ -60,3 +60,14 @@
 - chore: gswitch v1.1.0 ([bc5873d](https://github.com/ThanhNguyxnOrg/git-account-switcher/commit/bc5873db2a3e52b206d4d20021cb24057ee45c0a))
 - fix(ci): run package smoke after manifest sync (#12) ([b7126c6](https://github.com/ThanhNguyxnOrg/git-account-switcher/commit/b7126c6fe8d2a8296cee851f3d3008b771ba6810))
 
+## [1.1.2] - 2026-12-29
+
+### Bug Fixes and Performance
+
+- warn on includeIf conflicts and add gswitch repair ([665fd79](https://github.com/ThanhNguyxnOrg/git-account-switcher/commit/665fd79e247f772bed109f70ed0021dedb42a0c9))
+
+### Other changes
+
+- chore: gswitch v1.1.1 ([85a186e](https://github.com/ThanhNguyxnOrg/git-account-switcher/commit/85a186e79826aa27c390d5c40590f463a974565f))
+- chore: gswitch v1.1.1 ([84efcac](https://github.com/ThanhNguyxnOrg/git-account-switcher/commit/84efcac2a7aac5308164f566d59cfac5d4033a69))
+
