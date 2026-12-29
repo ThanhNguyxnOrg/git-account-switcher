@@ -191,6 +191,7 @@ Package-managed installs still upgrade through their manager (`brew upgrade`, `s
 | `gswitch status` | `gswitch current`, `git who` | Inspect active GitHub token, global identity, and local repo override |
 | `gswitch list` | `gswitch ls` | List all profiles with active status and assigned shortcut aliases |
 | `gswitch doctor` | `gswitch check` | Run complete self-diagnostics on Git, GitHub CLI, tokens, bindings, and remotes |
+| `gswitch repair` | `gswitch fix` | Clear shadowing repo-local overrides and re-sync `gh` to the active folder binding |
 | `gswitch alias <acc> <new>`| | Assign a new shortcut alias (e.g. `gswitch alias work w`) |
 | `gswitch bind <dir> <acc>`| `gswitch folder` | Permanently bind an entire folder/dir to an account (`includeIf`) |
 | `gswitch unbind <dir>` | `gswitch unlink` | Remove a folder-to-account binding |

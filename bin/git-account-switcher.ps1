@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     git-account-switcher (gswitch) - Fast Multi-Account GitHub & Git Identity Switcher
 .DESCRIPTION
@@ -273,6 +273,110 @@ function Get-ActiveGhUser {
     return "(none / not logged in)"
 }
 
+function Clear-LocalRepoOverrides([string]$RepoPath) {
+    $prefix = if ($RepoPath) { @("-C", $RepoPath) } else { @() }
+    $keys = @(
+        "user.name",
+        "user.email",
+        "credential.https://github.com.username",
+        "credential.https://github.com.helper",
+        "credential.https://gist.github.com.username",
+        "credential.https://gist.github.com.helper",
+        "user.signingkey",
+        "commit.gpgsign",
+        "gpg.format",
+        "core.sshCommand"
+    )
+    foreach ($k in $keys) {
+        git @prefix config --local --unset-all $k 2>$null
+    }
+}
+
+function Get-ActiveFolderBinding {
+    $currPath = (Get-Location).Path.Replace('\', '/').TrimEnd('/') + '/'
+    $bindingLines = git config --global --list --show-origin 2>$null | Where-Object { $_ -match 'includeif\.gitdir' }
+    foreach ($bl in $bindingLines) {
+        if ($bl -match 'includeif\.gitdir(?:/i)?:(.*)\.path=(.*)') {
+            $boundPat = $matches[1]
+            $cfgTarget = $matches[2]
+            $cleanPat = $boundPat.TrimEnd('/') + '/'
+            if ($currPath.ToLower().StartsWith($cleanPat.ToLower())) {
+                $boundUser = git config -f $cfgTarget credential.https://github.com.username 2>$null
+                return [PSCustomObject]@{
+                    Pattern    = $boundPat
+                    ConfigFile = $cfgTarget
+                    Username   = $boundUser
+                }
+            }
+        }
+    }
+    return $null
+}
+
+function Invoke-Repair {
+    $isRepo = (git rev-parse --is-inside-work-tree 2>$null) -eq "true"
+    $matchedBinding = Get-ActiveFolderBinding
+    $activeGh = Get-ActiveGhUser
+
+    Write-Host ""
+    Write-Host ">> Running gswitch repair..." -ForegroundColor Cyan
+
+    if (-not $isRepo) {
+        Write-Host "[INFO] Current directory is not a Git repository." -ForegroundColor Gray
+        if ($matchedBinding -and $matchedBinding.Username -and $activeGh -ne "(none / not logged in)" -and $activeGh.ToLower() -ne $matchedBinding.Username.ToLower()) {
+            $switchOutput = gh auth switch -u $matchedBinding.Username 2>&1
+            if ($LASTEXITCODE -eq 0) {
+                Write-Host "[OK] Synced GitHub CLI to folder binding account: $($matchedBinding.Username)" -ForegroundColor Green
+            } else {
+                Write-Host "[ERROR] Failed to switch GitHub CLI to '$($matchedBinding.Username)': $switchOutput" -ForegroundColor Red
+                return $false
+            }
+        } else {
+            Write-Host "[INFO] Run 'gswitch repair' inside a repository to clear shadowing local overrides." -ForegroundColor Gray
+        }
+        Write-Host "[OK] Done. Run 'gswitch status' to verify." -ForegroundColor Green
+        Write-Host ""
+        return $true
+    }
+
+    $locName = git config --local user.name 2>$null
+    $locEmail = git config --local user.email 2>$null
+    $locCredUser = git config --local credential.https://github.com.username 2>$null
+    $locHelper = git config --local credential.https://github.com.helper 2>$null
+    $locGistUser = git config --local credential.https://gist.github.com.username 2>$null
+    $locGistHelper = git config --local credential.https://gist.github.com.helper 2>$null
+    $locSign = git config --local user.signingkey 2>$null
+    $locSsh = git config --local core.sshCommand 2>$null
+    $hasLocalOverride = [bool]($locName -or $locEmail -or $locCredUser -or $locHelper -or $locGistUser -or $locGistHelper -or $locSign -or $locSsh)
+
+    if ($matchedBinding) {
+        if ($hasLocalOverride) {
+            Clear-LocalRepoOverrides
+            Write-Host "[OK] Cleared repository-local overrides so this repo inherits folder binding '$($matchedBinding.Pattern)'." -ForegroundColor Green
+        } else {
+            Write-Host "[OK] No repository-local overrides are shadowing folder binding '$($matchedBinding.Pattern)'." -ForegroundColor Green
+        }
+        if ($matchedBinding.Username -and $activeGh.ToLower() -ne $matchedBinding.Username.ToLower()) {
+            $switchOutput = gh auth switch -u $matchedBinding.Username 2>&1
+            if ($LASTEXITCODE -eq 0) {
+                Write-Host "[OK] Synced GitHub CLI to folder binding account: $($matchedBinding.Username)" -ForegroundColor Green
+            } else {
+                Write-Host "[ERROR] Failed to switch GitHub CLI to '$($matchedBinding.Username)': $switchOutput" -ForegroundColor Red
+                return $false
+            }
+        }
+    } elseif ($hasLocalOverride) {
+        Write-Host "[INFO] Local overrides detected, and no folder includeIf binding matches this directory." -ForegroundColor Yellow
+        Write-Host "       To switch globally and clear all local overrides, run: gswitch --clear-local <account>" -ForegroundColor DarkYellow
+        Write-Host "       (On Windows PowerShell, '-ClearLocal' or '-c' also works.)" -ForegroundColor DarkGray
+    } else {
+        Write-Host "[OK] No shadowing local overrides or folder binding mismatches detected." -ForegroundColor Green
+    }
+
+    Write-Host ""
+    return $true
+}
+
 function Show-Status {
     $activeGh = Get-ActiveGhUser
     $globalName  = git config --global user.name 2>$null
@@ -281,9 +385,15 @@ function Show-Status {
     $isRepo = (git rev-parse --is-inside-work-tree 2>$null) -eq "true"
     $localName = $null
     $localEmail = $null
+    $localCredUser = $null
+    $localHelper = $null
+    $localSign = $null
     if ($isRepo) {
-        $localName  = git config --local user.name 2>$null
-        $localEmail = git config --local user.email 2>$null
+        $localName     = git config --local user.name 2>$null
+        $localEmail    = git config --local user.email 2>$null
+        $localCredUser = git config --local credential.https://github.com.username 2>$null
+        $localHelper   = git config --local credential.https://github.com.helper 2>$null
+        $localSign     = git config --local user.signingkey 2>$null
     }
 
     Write-Host ""
@@ -307,32 +417,20 @@ function Show-Status {
     }
 
     # Check if current directory matches any configured folder binding
-    $currPath = (Get-Location).Path.Replace('\', '/').TrimEnd('/') + '/'
-    $matchedBinding = $null
-    $bindingLines = git config --global --list --show-origin 2>$null | Where-Object { $_ -match 'includeif\.gitdir' }
-    foreach ($bl in $bindingLines) {
-        if ($bl -match 'includeif\.gitdir(?:/i)?:(.*)\.path=(.*)') {
-            $boundPat = $matches[1]
-            $cfgTarget = $matches[2]
-            $cleanPat = $boundPat.TrimEnd('/') + '/'
-            if ($currPath.ToLower().StartsWith($cleanPat.ToLower())) {
-                $matchedBinding = [PSCustomObject]@{
-                    Pattern    = $boundPat
-                    ConfigFile = $cfgTarget
-                }
-                break
-            }
-        }
-    }
+    $matchedBinding = Get-ActiveFolderBinding
+    $hasLocalOverride = $isRepo -and ($localName -or $localEmail -or $localCredUser -or $localHelper -or $localSign)
 
-    if ($isRepo -and ($localName -or $localEmail)) {
+    if ($hasLocalOverride) {
         Write-Host " ------------------------------------------------------------" -ForegroundColor DarkGray
         Write-Host " [Repo Local Override detected in current directory]" -ForegroundColor Yellow
-        Write-Host " Git Local Name    : " -NoNewline; Write-Host "$localName" -ForegroundColor Yellow
-        Write-Host " Git Local Email   : " -NoNewline; Write-Host "$localEmail" -ForegroundColor Yellow
+        if ($localName) { Write-Host " Git Local Name    : " -NoNewline; Write-Host "$localName" -ForegroundColor Yellow }
+        if ($localEmail) { Write-Host " Git Local Email   : " -NoNewline; Write-Host "$localEmail" -ForegroundColor Yellow }
+        if ($localCredUser) { Write-Host " Git Local Cred    : " -NoNewline; Write-Host "$localCredUser" -ForegroundColor Yellow }
+        if (-not $localCredUser -and $localHelper) { Write-Host " Git Local Helper  : " -NoNewline; Write-Host "$localHelper" -ForegroundColor Yellow }
+        if ($localSign) { Write-Host " Git Local SignKey : " -NoNewline; Write-Host "$localSign" -ForegroundColor Yellow }
         if ($matchedBinding) {
             Write-Host " [WARNING] Folder Binding active ($($matchedBinding.Pattern)) is currently SHADOWED by this local override!" -ForegroundColor Red
-            Write-Host "           To inherit the folder account, run: git config --local --unset-all user.name; git config --local --unset-all user.email" -ForegroundColor DarkYellow
+            Write-Host "           To restore the folder binding (author, credentials, gh), run: gswitch repair" -ForegroundColor DarkYellow
         }
     } elseif ($matchedBinding) {
         Write-Host " ------------------------------------------------------------" -ForegroundColor DarkGray
@@ -340,10 +438,10 @@ function Show-Status {
         Write-Host " Bound Folder      : " -NoNewline; Write-Host "$($matchedBinding.Pattern)" -ForegroundColor DarkCyan
         Write-Host " Effective Name    : " -NoNewline; Write-Host "$effectiveName" -ForegroundColor Green
         Write-Host " Effective Email   : " -NoNewline; Write-Host "$effectiveEmail" -ForegroundColor Green
-        $boundUser = git config -f $matchedBinding.ConfigFile credential.https://github.com.username 2>$null
+        $boundUser = $matchedBinding.Username
         if ($boundUser -and $activeGh -ne "(none / not logged in)" -and $activeGh.ToLower() -ne $boundUser.ToLower()) {
             Write-Host " [INFO] GitHub CLI is active as '$activeGh', while this folder commits/pushes as '$boundUser'." -ForegroundColor DarkYellow
-            Write-Host "        To switch GitHub CLI commands (gh pr, gh issue) to '$boundUser', run: gswitch $boundUser" -ForegroundColor DarkGray
+            Write-Host "        To re-sync GitHub CLI to '$boundUser', run: gswitch repair" -ForegroundColor DarkGray
         }
     } elseif ($effectiveEmail -and ($effectiveEmail -ne $globalEmail -or $effectiveName -ne $globalName)) {
         Write-Host " ------------------------------------------------------------" -ForegroundColor DarkGray
@@ -431,6 +529,8 @@ function Switch-Account($acc, [bool]$isLocalSwitch, [bool]$clearLocalSwitch) {
         return $false
     }
 
+    $matchedBinding = Get-ActiveFolderBinding
+
     Write-Host ""
     Write-Host ">> Switching to account: [$($acc.Label)] ($($acc.Username))..." -ForegroundColor Yellow
 
@@ -485,31 +585,28 @@ function Switch-Account($acc, [bool]$isLocalSwitch, [bool]$clearLocalSwitch) {
         Write-Host "[OK] Git user.email (LOCAL) : $($acc.Email)" -ForegroundColor Green
         Write-Host "[OK] Git cred helper (LOCAL): $helperCommand" -ForegroundColor Green
         Write-Host ""
+        if ($matchedBinding) {
+            Write-Host "[WARNING] This local override now SHADOWS active folder binding '$($matchedBinding.Pattern)'." -ForegroundColor Yellow
+            Write-Host "          Note: GitHub CLI ('gh') was still switched globally to '$($acc.Username)'." -ForegroundColor DarkYellow
+            Write-Host "          To restore the folder binding later, run: gswitch repair" -ForegroundColor DarkYellow
+        }
         Write-Host "=> Applied locally with isolated push permissions for this repository only!" -ForegroundColor Cyan
     } else {
         if ($isRepo) {
             $hasLocalName = git config --local user.name 2>$null
             $hasLocalEmail = git config --local user.email 2>$null
             $hasLocalCred = git config --local credential.https://github.com.username 2>$null
+            $hasLocalHelper = git config --local credential.https://github.com.helper 2>$null
             $hasLocalSign = git config --local user.signingkey 2>$null
             $hasLocalSsh = git config --local core.sshCommand 2>$null
-            if ($hasLocalName -or $hasLocalEmail -or $hasLocalCred -or $hasLocalSign -or $hasLocalSsh) {
+            if ($hasLocalName -or $hasLocalEmail -or $hasLocalCred -or $hasLocalHelper -or $hasLocalSign -or $hasLocalSsh) {
                 if ($clearLocalSwitch) {
-                    git config --local --unset-all user.name 2>$null
-                    git config --local --unset-all user.email 2>$null
-                    git config --local --unset-all credential.https://github.com.username 2>$null
-                    git config --local --unset-all credential.https://github.com.helper 2>$null
-                    git config --local --unset-all credential.https://gist.github.com.username 2>$null
-                    git config --local --unset-all credential.https://gist.github.com.helper 2>$null
-                    git config --local --unset-all user.signingkey 2>$null
-                    git config --local --unset-all commit.gpgsign 2>$null
-                    git config --local --unset-all gpg.format 2>$null
-                    git config --local --unset-all core.sshCommand 2>$null
+                    Clear-LocalRepoOverrides
                     Write-Host "[INFO] Cleared repository-local overrides in current repository." -ForegroundColor Yellow
                 } else {
                     Write-Host "[INFO] Repository-local overrides are active and were left untouched." -ForegroundColor Yellow
                     Write-Host "       They continue to shadow global settings in this repository." -ForegroundColor DarkYellow
-                    Write-Host "       Use 'gswitch -l <account>' to update them, or 'gswitch -ClearLocal <account>' to remove them." -ForegroundColor DarkYellow
+                    Write-Host "       Use 'gswitch -l <account>' to update them, or 'gswitch --clear-local <account>' to remove them." -ForegroundColor DarkYellow
                 }
             }
         }
@@ -542,7 +639,13 @@ function Switch-Account($acc, [bool]$isLocalSwitch, [bool]$clearLocalSwitch) {
         Write-Host "[OK] Git user.name (GLOBAL) : $($acc.Name)" -ForegroundColor Green
         Write-Host "[OK] Git user.email (GLOBAL): $($acc.Email)" -ForegroundColor Green
         Write-Host ""
-        Write-Host "=> Ready to commit & push as $($acc.Label)!" -ForegroundColor Cyan
+        if ($matchedBinding -and $matchedBinding.Username -and $matchedBinding.Username.ToLower() -ne $acc.Username.ToLower()) {
+            Write-Host "[WARNING] Folder binding '$($matchedBinding.Pattern)' is active for '$($matchedBinding.Username)'." -ForegroundColor Yellow
+            Write-Host "          Git commits and HTTPS pushes in this folder will still use '$($matchedBinding.Username)', while 'gh' uses '$($acc.Username)'." -ForegroundColor DarkYellow
+            Write-Host "          To re-sync 'gh' with this folder's binding, run: gswitch repair" -ForegroundColor DarkYellow
+        } else {
+            Write-Host "=> Ready to commit & push as $($acc.Label)!" -ForegroundColor Cyan
+        }
     }
     Write-Host ""
     return $true
@@ -1086,7 +1189,10 @@ function Bind-FolderToAccount([string]$folderPath, [string]$targetAccount) {
         foreach ($r in $checkFolders) {
             $locName = git -C $r config --local user.name 2>$null
             $locEmail = git -C $r config --local user.email 2>$null
-            if ($locName -or $locEmail) {
+            $locCred = git -C $r config --local credential.https://github.com.username 2>$null
+            $locHelper = git -C $r config --local credential.https://github.com.helper 2>$null
+            $locSign = git -C $r config --local user.signingkey 2>$null
+            if ($locName -or $locEmail -or $locCred -or $locHelper -or $locSign) {
                 $reposWithLocalOverride += [PSCustomObject]@{
                     Path  = $r
                     Name  = $locName
@@ -1103,8 +1209,7 @@ function Bind-FolderToAccount([string]$folderPath, [string]$targetAccount) {
             $cleanOverride = Read-Host "Would you like to clear local overrides in these repositories so they inherit '$($match.Label)'? [Y/n]"
             if (-not $cleanOverride -or $cleanOverride -match '^[yY]$') {
                 foreach ($ro in $reposWithLocalOverride) {
-                    git -C $ro.Path config --local --unset-all user.name 2>$null
-                    git -C $ro.Path config --local --unset-all user.email 2>$null
+                    Clear-LocalRepoOverrides $ro.Path
                     Write-Host "  [CLEARED] Cleared local override for $([System.IO.Path]::GetFileName($ro.Path))" -ForegroundColor Green
                 }
                 Write-Host ""
@@ -1333,7 +1438,7 @@ Register-ArgumentCompleter -Native -CommandName @('gswitch', 'git-account-switch
 
     $subcommands = @(
         'status', 'who', 'list', 'ls', 'doctor', 'check',
-        'bind', 'unbind', 'bindings', 'sync', 'setup',
+        'bind', 'unbind', 'bindings', 'repair', 'fix', 'sync', 'setup',
         'add', 'remove', 'rm', 'alias', 'unalias',
         'edit', 'config', 'update', 'upgrade', 'version',
         'completion', 'help', '-l', '--local', '-g', '--global', '-f', '--force', '-v', '-h'
@@ -1408,7 +1513,7 @@ _gswitch_completions() {
         prev="${COMP_WORDS[COMP_CWORD-1]}"
     fi
 
-    local subcommands="status who list ls doctor check bind unbind bindings sync setup add remove rm alias unalias edit config update upgrade version completion help -l --local -g --global -f --force -v -h"
+    local subcommands="status who list ls doctor check repair fix bind unbind bindings sync setup add remove rm alias unalias edit config update upgrade version completion help -l --local -g --global -c --clear-local -f --force -v -h"
     local cfg="${GIT_ACCOUNT_SWITCHER_CONFIG:-${GIT_ACCOUNT_SWITCHER_HOME:-$HOME}/.config/git-account-switcher/accounts.json}"
     local acc_keys=""
 
@@ -1470,7 +1575,7 @@ _gswitch_completions() {
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
 
-    local subcommands="status who list ls doctor check bind unbind bindings sync setup add remove rm alias unalias edit config update upgrade version completion help -l --local -g --global -f --force -v -h"
+    local subcommands="status who list ls doctor check repair fix bind unbind bindings sync setup add remove rm alias unalias edit config update upgrade version completion help -l --local -g --global -c --clear-local -f --force -v -h"
     local cfg="${GIT_ACCOUNT_SWITCHER_CONFIG:-${GIT_ACCOUNT_SWITCHER_HOME:-$HOME}/.config/git-account-switcher/accounts.json}"
     local acc_keys=""
 
@@ -1883,7 +1988,7 @@ function Invoke-Doctor {
                         $shadowed = $true
                         Write-Host "  [WARN] Local repository override active ($locName <$locEmail>) in a bound directory!" -ForegroundColor Yellow
                         Write-Host "         This repo will NOT inherit folder binding '$($matches[1])' until cleared." -ForegroundColor DarkYellow
-                        Write-Host "         To inherit folder account: git config --local --unset-all user.name; git config --local --unset-all user.email" -ForegroundColor DarkYellow
+                        Write-Host "         To restore folder binding (author, credentials, gh): gswitch repair" -ForegroundColor DarkYellow
                         $warnCount++
                         break
                     }
@@ -1962,6 +2067,7 @@ function Show-HelpMessage {
     Write-Host "  gswitch unalias [acc] [alias]       Remove a shortcut alias from an account profile" -ForegroundColor White
     Write-Host "  gswitch bind [dir] [account]        Permanently bind an entire folder to an account" -ForegroundColor White
     Write-Host "  gswitch unbind [dir]                Remove a folder binding" -ForegroundColor White
+    Write-Host "  gswitch repair                      Clear shadowing local overrides and re-sync gh to folder binding" -ForegroundColor White
     Write-Host "  gswitch bindings                    List all active folder bindings (includeIf)" -ForegroundColor White
     Write-Host "  gswitch edit | config               Open accounts.json in VS Code / Notepad" -ForegroundColor White
     Write-Host "  gswitch sync                        Auto-discover & sync accounts from GitHub CLI" -ForegroundColor White
@@ -2136,6 +2242,12 @@ if ($Command -in @("unbind", "unlink")) {
     exit 0
 }
 
+if ($Command -in @("repair", "fix")) {
+    $repairOk = Invoke-Repair
+    if (-not $repairOk) { exit 1 }
+    exit 0
+}
+
 if ($Command -in @("bindings", "folders", "dirs")) {
     Show-FolderBindings
     exit 0
@@ -2153,12 +2265,19 @@ if ($Command -in @("remove", "rm", "delete")) {
     exit 0
 }
 
-# Handle local flag passed before command: gswitch -l <target>
+# Handle flags passed before command: gswitch -l <target> or gswitch --clear-local <target>
 $targetArg = $Command
 $applyLocal = $Local.IsPresent
+$clearLocal = $ClearLocal.IsPresent
 
 if ($Command -in @("-l", "--local")) {
     $applyLocal = $true
+    $targetArg = $Argument
+} elseif ($Command -in @("-g", "--global")) {
+    $applyLocal = $false
+    $targetArg = $Argument
+} elseif ($Command -in @("-c", "-clear-local", "--clear-local")) {
+    $clearLocal = $true
     $targetArg = $Argument
 }
 
@@ -2237,7 +2356,7 @@ if (-not $selected -and $cleanTarget.Length -ge 3) {
 }
 
 if ($selected) {
-    if (-not (Switch-Account $selected $applyLocal $ClearLocal.IsPresent)) {
+    if (-not (Switch-Account $selected $applyLocal $clearLocal)) {
         exit 1
     }
 } else {

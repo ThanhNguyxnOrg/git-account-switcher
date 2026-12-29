@@ -155,6 +155,145 @@ get_active_gh_user() {
     echo "$u"
 }
 
+clear_local_repo_overrides() {
+    local repo_path="$1"
+    local keys=(
+        "user.name"
+        "user.email"
+        "credential.https://github.com.username"
+        "credential.https://github.com.helper"
+        "credential.https://gist.github.com.username"
+        "credential.https://gist.github.com.helper"
+        "user.signingkey"
+        "commit.gpgsign"
+        "gpg.format"
+        "core.sshCommand"
+    )
+    local k
+    for k in "${keys[@]}"; do
+        if [[ -n "$repo_path" ]]; then
+            git -C "$repo_path" config --local --unset-all "$k" 2>/dev/null || true
+        else
+            git config --local --unset-all "$k" 2>/dev/null || true
+        fi
+    done
+}
+
+ACTIVE_BINDING_DIR=""
+ACTIVE_BINDING_CFG=""
+ACTIVE_BINDING_USER=""
+
+get_active_folder_binding() {
+    ACTIVE_BINDING_DIR=""
+    ACTIVE_BINDING_CFG=""
+    ACTIVE_BINDING_USER=""
+
+    local curr_path
+    if command -v cygpath >/dev/null 2>&1; then
+        curr_path=$(cygpath -m "$(pwd)")
+    elif (pwd -W) >/dev/null 2>&1; then
+        curr_path=$(pwd -W)
+    else
+        curr_path=$(pwd)
+    fi
+    curr_path="${curr_path%/}/"
+
+    local curr_path_lc
+    curr_path_lc=$(to_lower "$curr_path")
+
+    while IFS= read -r line; do
+        if [[ $line =~ includeif\.gitdir(/i)?:(.*)\.path=(.*) ]]; then
+            local b_dir="${BASH_REMATCH[2]}"
+            local b_cfg="${BASH_REMATCH[3]}"
+            local clean_b="${b_dir%/}/"
+            local clean_b_lc
+            clean_b_lc=$(to_lower "$clean_b")
+            if [[ "$curr_path_lc" == "$clean_b_lc"* ]]; then
+                ACTIVE_BINDING_DIR="$b_dir"
+                ACTIVE_BINDING_CFG="$b_cfg"
+                ACTIVE_BINDING_USER=$(git config -f "$b_cfg" credential.https://github.com.username 2>/dev/null || true)
+                return 0
+            fi
+        fi
+    done < <(git config --global --list --show-origin 2>/dev/null | grep -E 'includeif\.gitdir' || true)
+    return 1
+}
+
+repair_repo() {
+    local is_repo active_gh
+    is_repo=$(git rev-parse --is-inside-work-tree 2>/dev/null || echo "false")
+    active_gh=$(get_active_gh_user)
+    get_active_folder_binding || true
+
+    echo ""
+    echo -e "\033[0;36m>> Running gswitch repair...\033[0m"
+
+    if [[ "$is_repo" != "true" ]]; then
+        echo "[INFO] Current directory is not a Git repository."
+        if [[ -n "$ACTIVE_BINDING_DIR" && -n "$ACTIVE_BINDING_USER" && "$active_gh" != "(none / not logged in)" ]]; then
+            local active_lc bound_lc
+            active_lc=$(to_lower "$active_gh")
+            bound_lc=$(to_lower "$ACTIVE_BINDING_USER")
+            if [[ "$active_lc" != "$bound_lc" ]]; then
+                if gh auth switch -u "$ACTIVE_BINDING_USER"; then
+                    echo -e "\033[0;32m[OK] Synced GitHub CLI to folder binding account: $ACTIVE_BINDING_USER\033[0m"
+                else
+                    echo -e "\033[0;31m[ERROR] Failed to switch GitHub CLI to '$ACTIVE_BINDING_USER'.\033[0m"
+                    return 1
+                fi
+            fi
+        else
+            echo "[INFO] Run 'gswitch repair' inside a repository to clear shadowing local overrides."
+        fi
+        echo -e "\033[0;32m[OK] Done. Run 'gswitch status' to verify.\033[0m"
+        echo ""
+        return 0
+    fi
+
+    local loc_name loc_email loc_cred loc_helper loc_gist_user loc_gist_helper loc_sign loc_ssh has_local="false"
+    loc_name=$(git config --local user.name 2>/dev/null || true)
+    loc_email=$(git config --local user.email 2>/dev/null || true)
+    loc_cred=$(git config --local credential.https://github.com.username 2>/dev/null || true)
+    loc_helper=$(git config --local credential.https://github.com.helper 2>/dev/null || true)
+    loc_gist_user=$(git config --local credential.https://gist.github.com.username 2>/dev/null || true)
+    loc_gist_helper=$(git config --local credential.https://gist.github.com.helper 2>/dev/null || true)
+    loc_sign=$(git config --local user.signingkey 2>/dev/null || true)
+    loc_ssh=$(git config --local core.sshCommand 2>/dev/null || true)
+    if [[ -n "$loc_name" || -n "$loc_email" || -n "$loc_cred" || -n "$loc_helper" || -n "$loc_gist_user" || -n "$loc_gist_helper" || -n "$loc_sign" || -n "$loc_ssh" ]]; then
+        has_local="true"
+    fi
+
+    if [[ -n "$ACTIVE_BINDING_DIR" ]]; then
+        if [[ "$has_local" == "true" ]]; then
+            clear_local_repo_overrides
+            echo -e "\033[0;32m[OK] Cleared repository-local overrides so this repo inherits folder binding '$ACTIVE_BINDING_DIR'.\033[0m"
+        else
+            echo -e "\033[0;32m[OK] No repository-local overrides are shadowing folder binding '$ACTIVE_BINDING_DIR'.\033[0m"
+        fi
+        if [[ -n "$ACTIVE_BINDING_USER" ]]; then
+            local active_lc bound_lc
+            active_lc=$(to_lower "$active_gh")
+            bound_lc=$(to_lower "$ACTIVE_BINDING_USER")
+            if [[ "$active_lc" != "$bound_lc" ]]; then
+                if gh auth switch -u "$ACTIVE_BINDING_USER"; then
+                    echo -e "\033[0;32m[OK] Synced GitHub CLI to folder binding account: $ACTIVE_BINDING_USER\033[0m"
+                else
+                    echo -e "\033[0;31m[ERROR] Failed to switch GitHub CLI to '$ACTIVE_BINDING_USER'.\033[0m"
+                    return 1
+                fi
+            fi
+        fi
+    elif [[ "$has_local" == "true" ]]; then
+        echo -e "\033[1;33m[INFO] Local overrides detected, and no folder includeIf binding matches this directory.\033[0m"
+        echo -e "       \033[0;33mTo switch globally and clear all local overrides, run: gswitch --clear-local <account>\033[0m"
+    else
+        echo -e "\033[0;32m[OK] No shadowing local overrides or folder binding mismatches detected.\033[0m"
+    fi
+
+    echo ""
+    return 0
+}
+
 show_status() {
     local active_gh
     active_gh=$(get_active_gh_user)
@@ -165,11 +304,13 @@ show_status() {
 
     local is_repo
     is_repo=$(git rev-parse --is-inside-work-tree 2>/dev/null || echo "false")
-    local local_name=""
-    local local_email=""
+    local local_name="" local_email="" local_cred="" local_helper="" local_sign=""
     if [[ "$is_repo" == "true" ]]; then
         local_name=$(git config --local user.name 2>/dev/null || true)
         local_email=$(git config --local user.email 2>/dev/null || true)
+        local_cred=$(git config --local credential.https://github.com.username 2>/dev/null || true)
+        local_helper=$(git config --local credential.https://github.com.helper 2>/dev/null || true)
+        local_sign=$(git config --local user.signingkey 2>/dev/null || true)
     fi
 
     echo ""
@@ -194,40 +335,22 @@ show_status() {
     fi
 
     # Check if current directory matches any configured folder binding
-    local curr_path matched_dir matched_cfg
-    if command -v cygpath >/dev/null 2>&1; then
-        curr_path=$(cygpath -m "$(pwd)")
-    elif (pwd -W) >/dev/null 2>&1; then
-        curr_path=$(pwd -W)
-    else
-        curr_path=$(pwd)
-    fi
-    curr_path="${curr_path%/}/"
+    get_active_folder_binding || true
+    local matched_dir="$ACTIVE_BINDING_DIR"
+    local matched_cfg="$ACTIVE_BINDING_CFG"
+    local b_user="$ACTIVE_BINDING_USER"
 
-    while IFS= read -r line; do
-        if [[ $line =~ includeif\.gitdir(/i)?:(.*)\.path=(.*) ]]; then
-            local b_dir="${BASH_REMATCH[2]}"
-            local b_cfg="${BASH_REMATCH[3]}"
-            local clean_b="${b_dir%/}/"
-            local curr_path_lc clean_b_lc
-            curr_path_lc=$(to_lower "$curr_path")
-            clean_b_lc=$(to_lower "$clean_b")
-            if [[ "$curr_path_lc" == "$clean_b_lc"* ]]; then
-                matched_dir="$b_dir"
-                matched_cfg="$b_cfg"
-                break
-            fi
-        fi
-    done < <(git config --global --list --show-origin 2>/dev/null | grep -E 'includeif\.gitdir' || true)
-
-    if [[ "$is_repo" == "true" && (-n "$local_name" || -n "$local_email") ]]; then
+    if [[ "$is_repo" == "true" && (-n "$local_name" || -n "$local_email" || -n "$local_cred" || -n "$local_helper" || -n "$local_sign") ]]; then
         echo " ------------------------------------------------------------"
         echo -e " \033[1;33m[Repo Local Override detected in current directory]\033[0m"
-        echo -e " Git Local Name    : \033[1;33m$local_name\033[0m"
-        echo -e " Git Local Email   : \033[1;33m$local_email\033[0m"
+        [[ -n "$local_name" ]] && echo -e " Git Local Name    : \033[1;33m$local_name\033[0m"
+        [[ -n "$local_email" ]] && echo -e " Git Local Email   : \033[1;33m$local_email\033[0m"
+        [[ -n "$local_cred" ]] && echo -e " Git Local Cred    : \033[1;33m$local_cred\033[0m"
+        [[ -z "$local_cred" && -n "$local_helper" ]] && echo -e " Git Local Helper  : \033[1;33m$local_helper\033[0m"
+        [[ -n "$local_sign" ]] && echo -e " Git Local SignKey : \033[1;33m$local_sign\033[0m"
         if [[ -n "$matched_dir" ]]; then
             echo -e " \033[1;31m[WARNING] Folder Binding active ($matched_dir) is SHADOWED by this local override!\033[0m"
-            echo -e "           \033[0;33mTo inherit folder account, run: git config --local --unset-all user.name && git config --local --unset-all user.email\033[0m"
+            echo -e "           \033[0;33mTo restore the folder binding (author, credentials, gh), run: gswitch repair\033[0m"
         fi
     elif [[ -n "$matched_dir" ]]; then
         echo " ------------------------------------------------------------"
@@ -235,14 +358,12 @@ show_status() {
         echo -e " Bound Folder      : \033[0;36m$matched_dir\033[0m"
         echo -e " Git Effective Name : \033[0;32m$eff_name\033[0m"
         echo -e " Git Effective Email: \033[0;32m$eff_email\033[0m"
-        local b_user
-        b_user=$(git config -f "$matched_cfg" credential.https://github.com.username 2>/dev/null || true)
         local active_gh_lc b_user_lc
         active_gh_lc=$(to_lower "$active_gh")
         b_user_lc=$(to_lower "$b_user")
         if [[ -n "$b_user" && "$active_gh" != "(none / not logged in)" && "$active_gh_lc" != "$b_user_lc" ]]; then
             echo -e " \033[1;33m[INFO] GitHub CLI is active as '$active_gh', while this folder commits/pushes as '$b_user'.\033[0m"
-            echo -e "        \033[0;90mTo switch GitHub CLI commands (gh pr, gh issue) to '$b_user', run: gswitch $b_user\033[0m"
+            echo -e "        \033[0;90mTo re-sync GitHub CLI to '$b_user', run: gswitch repair\033[0m"
         fi
     elif [[ -n "$eff_email" && ("$eff_email" != "$global_email" || "$eff_name" != "$global_name") ]]; then
         echo " ------------------------------------------------------------"
@@ -981,19 +1102,25 @@ print()
     if [[ -d "$resolved" ]]; then
         local found_overrides=()
         if [[ -d "$resolved/.git" ]]; then
-            local ln le
+            local ln le lc lh ls
             ln=$(git -C "$resolved" config --local user.name 2>/dev/null || true)
             le=$(git -C "$resolved" config --local user.email 2>/dev/null || true)
-            if [[ -n "$ln" || -n "$le" ]]; then
+            lc=$(git -C "$resolved" config --local credential.https://github.com.username 2>/dev/null || true)
+            lh=$(git -C "$resolved" config --local credential.https://github.com.helper 2>/dev/null || true)
+            ls=$(git -C "$resolved" config --local user.signingkey 2>/dev/null || true)
+            if [[ -n "$ln" || -n "$le" || -n "$lc" || -n "$lh" || -n "$ls" ]]; then
                 found_overrides+=("$resolved|$ln|$le")
             fi
         else
             for sub in "$resolved"/*; do
                 if [[ -d "$sub/.git" ]]; then
-                    local sln sle
+                    local sln sle slc slh sls
                     sln=$(git -C "$sub" config --local user.name 2>/dev/null || true)
                     sle=$(git -C "$sub" config --local user.email 2>/dev/null || true)
-                    if [[ -n "$sln" || -n "$sle" ]]; then
+                    slc=$(git -C "$sub" config --local credential.https://github.com.username 2>/dev/null || true)
+                    slh=$(git -C "$sub" config --local credential.https://github.com.helper 2>/dev/null || true)
+                    sls=$(git -C "$sub" config --local user.signingkey 2>/dev/null || true)
+                    if [[ -n "$sln" || -n "$sle" || -n "$slc" || -n "$slh" || -n "$sls" ]]; then
                         found_overrides+=("$sub|$sln|$sle")
                     fi
                 fi
@@ -1010,8 +1137,7 @@ print()
             if [[ -z "$clean_choice" || "$clean_choice" =~ ^[yY]$ ]]; then
                 for item in "${found_overrides[@]}"; do
                     IFS='|' read -r rpath rname remail <<< "$item"
-                    git -C "$rpath" config --local --unset-all user.name 2>/dev/null || true
-                    git -C "$rpath" config --local --unset-all user.email 2>/dev/null || true
+                    clear_local_repo_overrides "$rpath"
                     echo -e "  \033[0;32m[CLEARED] Cleared local override for $(basename "$rpath")\033[0m"
                 done
             fi
@@ -1315,7 +1441,7 @@ except Exception as e:
                         shadowed="true"
                         echo -e "  \033[1;33m[WARN] Local repository override active ($loc_name <$loc_email>) in a bound directory!\033[0m"
                         echo -e "         This repo will NOT inherit folder binding '${BASH_REMATCH[2]}' until cleared."
-                        echo -e "         To inherit folder account: git config --local --unset-all user.name && git config --local --unset-all user.email"
+                        echo -e "         To restore folder binding (author, credentials, gh): gswitch repair"
                         ((warn_count++)) || true
                         break
                     fi
@@ -1502,7 +1628,7 @@ _gswitch_completions() {
         prev="${COMP_WORDS[COMP_CWORD-1]}"
     fi
 
-    local subcommands="status who list ls doctor check bind unbind bindings sync setup add remove rm alias unalias edit config update upgrade version completion help -l --local -g --global -f --force -v -h"
+    local subcommands="status who list ls doctor check repair fix bind unbind bindings sync setup add remove rm alias unalias edit config update upgrade version completion help -l --local -g --global -c --clear-local -f --force -v -h"
     local cfg="${GIT_ACCOUNT_SWITCHER_CONFIG:-${GIT_ACCOUNT_SWITCHER_HOME:-$HOME}/.config/git-account-switcher/accounts.json}"
     local acc_keys=""
 
@@ -1564,7 +1690,7 @@ _gswitch_completions() {
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
 
-    local subcommands="status who list ls doctor check bind unbind bindings sync setup add remove rm alias unalias edit config update upgrade version completion help -l --local -g --global -f --force -v -h"
+    local subcommands="status who list ls doctor check repair fix bind unbind bindings sync setup add remove rm alias unalias edit config update upgrade version completion help -l --local -g --global -c --clear-local -f --force -v -h"
     local cfg="${GIT_ACCOUNT_SWITCHER_CONFIG:-${GIT_ACCOUNT_SWITCHER_HOME:-$HOME}/.config/git-account-switcher/accounts.json}"
     local acc_keys=""
 
@@ -1684,6 +1810,7 @@ show_help() {
     echo "  gswitch unalias [acc] [alias]       Remove a shortcut alias from an account profile"
     echo "  gswitch bind [dir] [account]        Permanently bind an entire folder to an account"
     echo "  gswitch unbind [dir]                Remove a folder binding"
+    echo "  gswitch repair                      Clear shadowing local overrides and re-sync gh to folder binding"
     echo "  gswitch bindings                    List all active folder bindings (includeIf)"
     echo "  gswitch edit | config               Open accounts.json in VS Code / default editor"
     echo "  gswitch sync                        Auto-discover & sync accounts from GitHub CLI"
@@ -1796,6 +1923,10 @@ switch_account() {
         return 1
     fi
 
+    get_active_folder_binding || true
+    local matched_dir="$ACTIVE_BINDING_DIR"
+    local matched_user="$ACTIVE_BINDING_USER"
+
     echo ""
     echo -e "\033[1;33m>> Switching to account: [$label] ($username)...\033[0m"
 
@@ -1855,26 +1986,24 @@ switch_account() {
         echo -e "\033[0;32m[OK] Git user.email (LOCAL) : $email\033[0m"
         echo -e "\033[0;32m[OK] Git cred helper (LOCAL): $github_helper\033[0m"
         echo ""
+        if [[ -n "$matched_dir" ]]; then
+            echo -e "\033[1;33m[WARNING] This local override now SHADOWS active folder binding '$matched_dir'.\033[0m"
+            echo -e "          \033[0;33mNote: GitHub CLI ('gh') was still switched globally to '$username'.\033[0m"
+            echo -e "          \033[0;33mTo restore the folder binding later, run: gswitch repair\033[0m"
+        fi
         echo -e "\033[0;36m=> Applied locally with isolated push permissions for this repository only!\033[0m"
     else
         if [[ "$is_repo" == "true" ]]; then
-            local has_local_name has_local_cred has_local_sign has_local_ssh
+            local has_local_name has_local_email has_local_cred has_local_helper has_local_sign has_local_ssh
             has_local_name=$(git config --local user.name 2>/dev/null || true)
+            has_local_email=$(git config --local user.email 2>/dev/null || true)
             has_local_cred=$(git config --local credential.https://github.com.username 2>/dev/null || true)
+            has_local_helper=$(git config --local credential.https://github.com.helper 2>/dev/null || true)
             has_local_sign=$(git config --local user.signingkey 2>/dev/null || true)
             has_local_ssh=$(git config --local core.sshCommand 2>/dev/null || true)
-            if [[ -n "$has_local_name" || -n "$has_local_cred" || -n "$has_local_sign" || -n "$has_local_ssh" ]]; then
+            if [[ -n "$has_local_name" || -n "$has_local_email" || -n "$has_local_cred" || -n "$has_local_helper" || -n "$has_local_sign" || -n "$has_local_ssh" ]]; then
                 if [[ "${CLEAR_LOCAL:-false}" == "true" ]]; then
-                    git config --local --unset-all user.name 2>/dev/null || true
-                    git config --local --unset-all user.email 2>/dev/null || true
-                    git config --local --unset-all credential.https://github.com.username 2>/dev/null || true
-                    git config --local --unset-all credential.https://github.com.helper 2>/dev/null || true
-                    git config --local --unset-all credential.https://gist.github.com.username 2>/dev/null || true
-                    git config --local --unset-all credential.https://gist.github.com.helper 2>/dev/null || true
-                    git config --local --unset-all user.signingkey 2>/dev/null || true
-                    git config --local --unset-all commit.gpgsign 2>/dev/null || true
-                    git config --local --unset-all gpg.format 2>/dev/null || true
-                    git config --local --unset-all core.sshCommand 2>/dev/null || true
+                    clear_local_repo_overrides
                     echo -e "\033[1;33m[INFO] Cleared repository-local overrides in current repository.\033[0m"
                 else
                     echo -e "\033[1;33m[INFO] Repository-local overrides are active and were left untouched.\033[0m"
@@ -1912,7 +2041,20 @@ switch_account() {
         echo -e "\033[0;32m[OK] Git user.name (GLOBAL) : $name\033[0m"
         echo -e "\033[0;32m[OK] Git user.email (GLOBAL): $email\033[0m"
         echo ""
-        echo -e "\033[0;36m=> Ready to commit & push as $label!\033[0m"
+        if [[ -n "$matched_dir" && -n "$matched_user" ]]; then
+            local m_lc u_lc
+            m_lc=$(to_lower "$matched_user")
+            u_lc=$(to_lower "$username")
+            if [[ "$m_lc" != "$u_lc" ]]; then
+                echo -e "\033[1;33m[WARNING] Folder binding '$matched_dir' is active for '$matched_user'.\033[0m"
+                echo -e "          \033[0;33mGit commits and HTTPS pushes in this folder will still use '$matched_user', while 'gh' uses '$username'.\033[0m"
+                echo -e "          \033[0;33mTo re-sync 'gh' with this folder's binding, run: gswitch repair\033[0m"
+            else
+                echo -e "\033[0;36m=> Ready to commit & push as $label!\033[0m"
+            fi
+        else
+            echo -e "\033[0;36m=> Ready to commit & push as $label!\033[0m"
+        fi
     fi
     echo ""
 }
@@ -1983,6 +2125,10 @@ while [[ $# -gt 0 ]]; do
         unbind|unlink)
             shift
             unbind_folder "$1"
+            exit $?
+            ;;
+        repair|fix)
+            repair_repo
             exit $?
             ;;
         bindings|folders|dirs)

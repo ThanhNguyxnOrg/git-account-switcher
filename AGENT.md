@@ -161,17 +161,44 @@ Before completing your response to the user, run these non-destructive checks:
 
 ---
 
+## 🔁 Account Switching Rules (Post-Setup)
+
+When a user asks to switch accounts on a machine that already has `gswitch` installed:
+
+1. **Always check status first:** Run `gswitch status` before switching so you see the active `gh` account, repo-local overrides, and any active folder `includeIf` binding.
+2. **Never run standalone `gh auth switch` or `git config --local user.name/email`** — always use `gswitch <key>`. Running raw `gh` or `git config --local` leaves identity and credentials out of sync or shadows folder bindings.
+3. **Respect active folder bindings (`includeIf`):**
+   - If `gswitch status` reports `[Folder includeIf Binding Active in this directory]`, do **not** run `gswitch -l` or `git config --local` unless the user explicitly asks to override the binding (local config permanently shadows `includeIf` in Git).
+   - Remember that `gswitch -l` and global `gswitch <key>` both switch `gh` globally.
+4. **Recover in one command if overridden or mismatched:** Run `gswitch repair` inside the affected repository to clear all shadowing local overrides (`user.*`, `credential.*`, `gist.*`, signing keys) and re-sync `gh` to the folder binding.
+5. **Clear stale local overrides outside a bound folder:** Run `gswitch --clear-local <key>` (on Windows PowerShell, `-ClearLocal` or `-c` also works).
+
+### Optional Global Rule for Other Repositories
+
+Because `AGENT.md` only lives inside this repository, AI assistants opened in other repositories will not read it automatically. To protect all repositories on a user's machine, offer to add this short snippet to their global AI instructions (e.g., `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, Cursor User Rules, or Antigravity global rules):
+
+```markdown
+## GitHub / Git Account Switching
+- This machine uses `gswitch` (`git-account-switcher`).
+- Run `gswitch status` before switching accounts. Never run standalone `gh auth switch` or `git config --local user.name/email`.
+- If a folder `includeIf` binding is active, do NOT run `gswitch -l` or `git config --local` unless explicitly requested.
+- If overridden or mismatched, run `gswitch repair` inside the repository.
+- To clear stale local overrides outside a bound folder: `gswitch --clear-local <key>` (Windows PowerShell also accepts `-ClearLocal` or `-c`).
+```
+
+---
+
 ## 🛠️ Edge Cases & AI Remediation
 
 | Scenario | Symptom | Remediation Action |
 | :--- | :--- | :--- |
 | **Missing `gh` CLI** | Command not found: `gh` | Install via `winget install --id GitHub.cli` (Windows) or `brew install gh` (macOS), then restart terminal. |
 | **No Logged-In Accounts** | `gh auth status` returns "You are not logged in" | Ask the user to run `gh auth login` in their terminal to complete the web browser OAuth flow. |
-| **Windows Credential Manager Conflict** | Git pushes as old account despite switching | Run `gswitch doctor` to diagnose. The dynamic credential bridge (`gswitch cred <user>`) automatically overrides GCM when configured. |
+| **Windows Credential Manager Conflict** | Git pushes as old account despite switching | Run `gswitch doctor` to diagnose. The dynamic credential bridge (`gswitch cred <user>`) is auto-injected by `gswitch bind` and `gswitch -l`; for global-only switching without bindings, configure `gh auth setup-git`. |
 | **SSH Remote Bypass** | Git push uses wrong SSH key or 403 despite gswitch | Run `gswitch doctor` or `gswitch status`. If remote is `git@github.com:...`, switch to HTTPS via `git remote set-url origin https://github.com/<org>/<repo>.git` to activate HTTPS token isolation. |
 | **Expired Token** | `gh api` returns 401 Unauthorized | Run `gh auth refresh -h github.com`. |
-| **Repository-Local Work** | User only wants to change email for 1 repo | Instruct the user to run `cd <repo> && gswitch -l <key>`. This isolates Git commit/push config, but `gh` itself remains switched globally. |
-| **Stale Repo-Local Override** | Global switch should apply, but the repo still uses an old local identity | Run `gswitch --clear-local <key>` from inside the repo, or inspect with `gswitch doctor`. |
+| **Repository-Local Work** | User only wants to change identity for 1 repo | From inside the repo, run `gswitch -l <key>` (do **not** use `&&` on Windows PowerShell 5.1; use `;`). Note that `gh` itself still switches globally, and `gswitch -l` will shadow any active folder `includeIf` binding. |
+| **Stale Repo-Local Override** | Global switch or folder binding should apply, but the repo still uses an old local identity/credential | Inside a bound folder, run `gswitch repair` (clears all local author/credential/signing overrides and re-syncs `gh`). Outside a bound folder, run `gswitch --clear-local <key>` (Windows PowerShell also accepts `-ClearLocal` or `-c`). |
 | **Folder-Specific Separation** | User wants all repos in a folder bound to one account | Run `gswitch bind <dir> <account>` (Optional set-and-forget power feature). |
 | **Updating / Upgrading** | User wants latest features or bugfixes | Run `gswitch update` or 1-line update script (`update.ps1` / `update.sh`). |
 | **Tab Auto-Completion** | User wants Tab auto-completion | Run `gswitch completion install` to configure their shell profile. |

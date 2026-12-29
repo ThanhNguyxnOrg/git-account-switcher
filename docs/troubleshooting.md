@@ -319,10 +319,21 @@ Git evaluates configuration in the following order:
 
 If a repository inside a bound directory previously had `user.name` or `user.email` set locally, Git will **ignore the folder binding** and use the local value.
 - **Diagnosis:** Run `gswitch status` or `gswitch doctor` inside the repository. It will report `[WARNING] Folder Binding active is SHADOWED by this local override!`.
-- **Solution:** Clear the local override so the repository inherits the folder binding:
+- **Solution:** Run `gswitch repair` inside the repository to clear all shadowing local overrides (author, credential helpers, and signing keys) and re-sync `gh` to the folder binding:
+  ```bash
+  gswitch repair
+  ```
+  If you prefer clearing manually:
   ```bash
   git config --local --unset-all user.name
   git config --local --unset-all user.email
+  git config --local --unset-all credential.https://github.com.username
+  git config --local --unset-all credential.https://github.com.helper
+  git config --local --unset-all credential.https://gist.github.com.username
+  git config --local --unset-all credential.https://gist.github.com.helper
+  git config --local --unset-all user.signingkey
+  git config --local --unset-all commit.gpgsign
+  git config --local --unset-all gpg.format
   ```
   *(Note: Running `gswitch bind` automatically detects existing repositories with local overrides and offers to clear them for you).*
 
